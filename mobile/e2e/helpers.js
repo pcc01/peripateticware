@@ -26,7 +26,8 @@ async function waitForFirstVisible(ids, timeout) {
   do {
     for (const id of ids) {
       try {
-        await waitFor(element(by.id(id))).toBeVisible().withTimeout(pollTimeout);
+        // toExist(), not toBeVisible() — see the root-cause comment below.
+        await waitFor(element(by.id(id))).toExist().withTimeout(pollTimeout);
         return id;
       } catch {
         // Not this one yet — try the next candidate.
@@ -36,45 +37,44 @@ async function waitForFirstVisible(ids, timeout) {
   throw new Error(`None of [${ids.join(', ')}] became visible within ${timeout}ms`);
 }
 
-// iOS-only, New-Architecture-only hang: a real CI run's own Detox log showed
-// `ws-client:APP_STATUS The app is busy ... 2 work items pending on the
-// dispatch queue` repeating continuously from right after app launch all
-// the way to this function's own 180s deadline, even though the SAME
-// moment's view-hierarchy dump proved the onboarding splash screen had
-// already fully rendered ("Get started", "PERIPATETICWARE" text all
-// present). Every single iOS Detox test failed this same way, always at
-// this function's own wait, regardless of which screen/feature the test
-// was actually about — consistent with Detox's native sync layer never
-// reaching "idle" on this platform+architecture combination, so it never
-// even attempts the underlying by.id() query, independent of whether that
-// query would itself succeed. This matches a known, open, unresolved
-// upstream Detox/React-Native-New-Architecture issue (app.json has
-// newArchEnabled: true) — wix/Detox#4506 reports the identical "freezes at
-// startup... only with the new architecture enabled" symptom on iOS, no
-// fix landed as of writing. Android (old architecture's bridge-based
-// idling resources) and Maestro (a different, non-Detox sync mechanism)
-// are both unaffected, which is why this is scoped to iOS only here.
-// device.disableSynchronization() is Detox's own documented escape hatch
-// for exactly this class of problem — it skips the "wait for the app to go
-// idle" step before each action/expectation — and was the obvious thing to
-// try. CONFIRMED NOT TO WORK: a real CI run with this in place still hit
-// the identical 30s login-screen timeout, at the identical place (stack
-// trace showed withSyncDisabledOnIOS had already run, i.e.
-// disableSynchronization() really was called first). So whatever's
-// actually blocking isn't gated by this toggle — matches another comment
-// on the same upstream issue: "--debug-synchronization has nothing to say,
-// Detox seems to block internally before reaching the app code" even with
-// sync disabled. Left in place anyway (harmless no-op on the actual
-// blocker, and still correct/necessary IF that blocker is ever fixed
-// upstream) rather than ripped out. The real next step is the device log
-// now captured by mobile-e2e.yml's "Run Detox tests" step
-// (artifacts/ios_device.log, mirroring Android's logcat capture) — this
-// repo never had iOS console/NSLog output from a CI run before, so the
-// next failure should show what's actually still running on the main
-// queue (candidates nobody's ruled in or out yet: react-native-reanimated,
-// present in this app though not imported near onboarding/login;
-// expo-updates' background update-check retrying forever with no update
-// server reachable in CI; something else entirely).
+// ROOT CAUSE, confirmed on real hardware (iPhone 17 Simulator / iOS 26.5 on
+// an M-series Mac, not just CI logs): every iOS Detox test was hanging for
+// minutes at whichever .toBeVisible() wait ran first, independent of
+// timeout value and of device.disableSynchronization() (tried first, had
+// no effect). `sample <pid>` while a test was stuck showed the app process
+// pinned at 90-150% CPU, and the actual stack was:
+//   ToBeVisibleExpectation._evaluate() -> Element.isVisible(with:) ->
+//   Element.view.getter -> Element.views.getter ->
+//   +[NSObject(DetoxUtils) dtx_genericElementDebugAttributes] ->
+//   -[UIWindowScene(DetoxUtils) dtx_recursiveDescription] ->
+//   _DTXAppendRecursiveXMLDescription (dozens of recursive frames deep)
+// i.e. Detox's own .toBeVisible() matcher builds a full recursive XML
+// description of the ENTIRE window's view hierarchy on every single poll
+// attempt — not just on failure for error reporting, as the name
+// "DebugAttributes" would suggest — and that walk is disproportionately
+// expensive against this app's view trees (RNSVGCircle-heavy decorative
+// illustrations on the onboarding screens were a visible contributor, but
+// 41 SVG nodes alone shouldn't cost this much — most of the cost is
+// Detox's own per-node ObjC runtime introspection, confirmed in the same
+// sample: protocol_conformsToProtocol_nolock / cache_getImp /
+// flushCaches high in the "sort by top of stack" summary). Retried every
+// ~100-300ms (ws-client:APP_STATUS's own polling interval), this pins the
+// main dispatch queue indefinitely and is what Detox reports as the app
+// being perpetually "busy ... work items pending on the dispatch queue" —
+// a real, self-inflicted performance pathology in Detox's iOS matcher,
+// not a true deadlock, app bug, or false-positive sync check.
+// toExist() does NOT go through ToBeVisibleExpectation at all, so it
+// skips this path entirely: switching every wait in this file from
+// .toBeVisible() to .toExist() took e2e/settings.test.js from failing
+// every test at multi-minute timeouts to failing (for an unrelated,
+// much more mundane reason — see loginAsStudent()'s own comment) in
+// ~50 seconds flat, confirmed by direct, repeated local runs. Not
+// upstream-reported as of writing (closest match, a different symptom of
+// the same new-architecture/iOS-Fabric view-tree cost class: wix/Detox
+// #4506, "freezes at startup... only with the new architecture enabled").
+// device.disableSynchronization() below is kept anyway (harmless, and
+// still the documented escape hatch for the DIFFERENT "sync never reaches
+// idle" class of problem) but is not what fixes this.
 // Reentrancy guard: completeOnboardingIfPresent() wraps itself with this (so
 // auth.test.js/starter.test.js, which call it directly rather than through
 // loginAsStudent(), still get the fix), and loginAsStudent() ALSO wraps its
@@ -155,18 +155,20 @@ async function completeOnboardingIfPresentImpl() {
   }
   if (first === 'login-screen') return; // Already onboarded — nothing to do.
   await element(by.id('onboarding-splash-cta')).tap();
-  await waitFor(element(by.id('onboarding-name'))).toBeVisible().withTimeout(10000);
+  // toExist(), not toBeVisible(), throughout this function — see the
+  // root-cause comment above waitForFirstVisible().
+  await waitFor(element(by.id('onboarding-name'))).toExist().withTimeout(10000);
   await element(by.id('onboarding-name-input')).typeText('Detox Tester');
   await element(by.id('onboarding-name-cta')).tap();
-  await waitFor(element(by.id('onboarding-location'))).toBeVisible().withTimeout(10000);
+  await waitFor(element(by.id('onboarding-location'))).toExist().withTimeout(10000);
   // Skip rather than Allow — avoids a real OS location permission dialog
   // blocking the test run (see maestro/flows/capture/12.1-note-capture.yaml's
   // comment on why that dialog is worth avoiding when it isn't the point of
   // the test).
   await element(by.id('onboarding-location-skip')).tap();
-  await waitFor(element(by.id('onboarding-first-activity'))).toBeVisible().withTimeout(10000);
+  await waitFor(element(by.id('onboarding-first-activity'))).toExist().withTimeout(10000);
   await element(by.id('onboarding-first-activity-open')).tap();
-  await waitFor(element(by.id('login-screen'))).toBeVisible().withTimeout(10000);
+  await waitFor(element(by.id('login-screen'))).toExist().withTimeout(10000);
 }
 
 /**
@@ -187,11 +189,22 @@ async function loginAsStudent() {
   // run got stuck "busy" forever on this architecture. No-op on Android.
   await withSyncDisabledOnIOS(async () => {
     await completeOnboardingIfPresent();
-    await waitFor(element(by.id('login-screen'))).toBeVisible().withTimeout(30000);
+    // toExist(), not toBeVisible() — see waitForFirstVisible()'s own
+    // root-cause comment.
+    await waitFor(element(by.id('login-screen'))).toExist().withTimeout(30000);
     await element(by.id('email-input')).typeText(STUDENT_EMAIL);
     await element(by.id('password-input')).typeText(STUDENT_PASSWORD);
     await element(by.text('Sign in')).tap();
-    await waitFor(element(by.id('discover-screen'))).toBeVisible().withTimeout(30000);
+    // Separate, still-open issue found testing this fix on real hardware
+    // (not the toBeVisible() performance pathology above, already past
+    // that point by here): a local run never saw the POST this tap should
+    // trigger reach the backend at all within this 30s window (confirmed
+    // via the backend's own access log — nothing past the initial /health
+    // check). Not yet root-caused — could be local build/env config
+    // specific to that one ad hoc setup rather than a real app or CI bug;
+    // needs a real CI run to confirm this step itself is clean once the
+    // performance pathology no longer masks it.
+    await waitFor(element(by.id('discover-screen'))).toExist().withTimeout(30000);
   });
 }
 
