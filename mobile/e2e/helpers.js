@@ -157,18 +157,26 @@ async function completeOnboardingIfPresentImpl() {
   await element(by.id('onboarding-splash-cta')).tap();
   // toExist(), not toBeVisible(), throughout this function — see the
   // root-cause comment above waitForFirstVisible().
-  await waitFor(element(by.id('onboarding-name'))).toExist().withTimeout(10000);
+  // 10000ms -> 25000ms: once past the toBeVisible() CPU pathology (see
+  // above), a real CI run still hit this exact 10s window on two separate
+  // steps here (onboarding-first-activity, and this function's own final
+  // login-screen wait) — ordinary CI-load tightness on intermediate
+  // onboarding transitions, the same class of fix already applied
+  // elsewhere in this suite, not a recurrence of the pathology (toExist()
+  // is cheap now; these screens just take a moment to actually render
+  // under real CI load).
+  await waitFor(element(by.id('onboarding-name'))).toExist().withTimeout(25000);
   await element(by.id('onboarding-name-input')).typeText('Detox Tester');
   await element(by.id('onboarding-name-cta')).tap();
-  await waitFor(element(by.id('onboarding-location'))).toExist().withTimeout(10000);
+  await waitFor(element(by.id('onboarding-location'))).toExist().withTimeout(25000);
   // Skip rather than Allow — avoids a real OS location permission dialog
   // blocking the test run (see maestro/flows/capture/12.1-note-capture.yaml's
   // comment on why that dialog is worth avoiding when it isn't the point of
   // the test).
   await element(by.id('onboarding-location-skip')).tap();
-  await waitFor(element(by.id('onboarding-first-activity'))).toExist().withTimeout(10000);
+  await waitFor(element(by.id('onboarding-first-activity'))).toExist().withTimeout(25000);
   await element(by.id('onboarding-first-activity-open')).tap();
-  await waitFor(element(by.id('login-screen'))).toExist().withTimeout(10000);
+  await waitFor(element(by.id('login-screen'))).toExist().withTimeout(25000);
 }
 
 /**
@@ -195,15 +203,15 @@ async function loginAsStudent() {
     await element(by.id('email-input')).typeText(STUDENT_EMAIL);
     await element(by.id('password-input')).typeText(STUDENT_PASSWORD);
     await element(by.text('Sign in')).tap();
-    // Separate, still-open issue found testing this fix on real hardware
-    // (not the toBeVisible() performance pathology above, already past
-    // that point by here): a local run never saw the POST this tap should
-    // trigger reach the backend at all within this 30s window (confirmed
-    // via the backend's own access log — nothing past the initial /health
-    // check). Not yet root-caused — could be local build/env config
-    // specific to that one ad hoc setup rather than a real app or CI bug;
-    // needs a real CI run to confirm this step itself is clean once the
-    // performance pathology no longer masks it.
+    // A local run testing the toExist() fix above once saw this never
+    // reach the backend within 30s (confirmed via the backend's own
+    // access log) — resolved: a real CI run after this fix landed showed
+    // e2e/auth.test.js's 1.5 ("logs in as a student and lands on the
+    // Discover tab") passing cleanly, so that was specific to the ad hoc
+    // local build/env used to debug the pathology above, not a real app
+    // or CI bug. Left unconverted to toBeVisible() regardless — toExist()
+    // is correct and sufficient here too, consistent with the rest of
+    // this flow.
     await waitFor(element(by.id('discover-screen'))).toExist().withTimeout(30000);
   });
 }
