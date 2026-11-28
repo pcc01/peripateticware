@@ -52,7 +52,13 @@ export function useGeofence({ centerLat, centerLon, radiusMeters = 200, enabled,
 
     (async () => {
       const { status } = await Location.requestForegroundPermissionsAsync();
-      if (__DEV__) console.log(`[useGeofence] permission status: ${status}`);
+      // Not __DEV__-gated: mobile-e2e*.yml's CI builds are Release
+      // (`-configuration Release` / assembleRelease), where __DEV__ is
+      // always false — these would otherwise never print in exactly the
+      // place (CI) this diagnostic exists for. Low enough volume (once
+      // per Inquiry-phase mount, not per-frame) that this is fine in
+      // production too.
+      console.log(`[useGeofence] permission status: ${status}`);
       if (status !== 'granted' || cancelled) return;
 
       subRef.current = await Location.watchPositionAsync(
@@ -71,8 +77,10 @@ export function useGeofence({ centerLat, centerLon, radiusMeters = 200, enabled,
           // the radius, before the test's own timeout gave up. lastInsideRef
           // (not the isInside state var) is what's compared against: state
           // read inside this same long-lived callback would be stale for
-          // the same closure reason onExit needed a ref above.
-          if (__DEV__ && inside !== lastInsideRef.current) {
+          // the same closure reason onExit needed a ref above. Not
+          // __DEV__-gated — see the matching comment on the permission-
+          // status log above; same reasoning applies here.
+          if (inside !== lastInsideRef.current) {
             console.log(`[useGeofence] crossed boundary: inside=${inside} dist=${Math.round(dist)}m`);
           }
           lastInsideRef.current = inside;

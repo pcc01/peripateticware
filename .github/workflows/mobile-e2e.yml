@@ -659,7 +659,20 @@ jobs:
         # artifacts/ yet.
         run: |
           mkdir -p artifacts
-          nohup xcrun simctl spawn "$SIMULATOR_UDID" log stream --level debug --style compact > artifacts/ios_device.log 2>&1 &
+          # The unfiltered stream this used to be (no --predicate) produced
+          # a 14M-line, 70-minute capture covering 191 system processes
+          # (widgets, extensions, system daemons) and NOT ONE line from our
+          # own app's process — confirmed by grepping the whole thing for
+          # "Peripateticware" after a real CI run. Filtering by process
+          # name is also what actually makes this usable at this volume
+          # (the unfiltered version was too large to even show the
+          # relevant window easily). If this predicate ALSO comes up empty
+          # next run, that itself is the finding: this Release/unsigned
+          # (CODE_SIGNING_ALLOWED=NO) simulator build's own console output
+          # isn't reaching the unified log stream at all, and a different
+          # capture mechanism (e.g. `simctl launch --console`, or Xcode
+          # Instruments on an actual Mac) would be needed next.
+          nohup xcrun simctl spawn "$SIMULATOR_UDID" log stream --level debug --style compact --predicate 'process == "Peripateticware"' > artifacts/ios_device.log 2>&1 &
           detox test -c ${{ matrix.detox-config }} --headless --record-videos failing --take-screenshots failing --loglevel verbose
         env:
           TEST_STUDENT_EMAIL: ${{ secrets.TEST_STUDENT_EMAIL }}
