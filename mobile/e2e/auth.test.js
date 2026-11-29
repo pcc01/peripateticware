@@ -24,7 +24,13 @@ describe('App Launch & Auth', () => {
     await element(by.id('password-input')).typeText('DefinitelyWrong1');
     await element(by.text('Sign in')).tap();
 
-    await waitFor(element(by.text('Login failed'))).toExist().withTimeout(10000);
+    // 10000ms -> 15000ms: a real Android CI run (API 33) failed here with
+    // Espresso's own "Waited for the root of the view hierarchy to have
+    // window focus and not request layout for 10 seconds" — the native
+    // Alert's window just hadn't finished taking focus yet under CI load.
+    // Same timeout settings.test.js's own Sign Out confirmation Alert
+    // already uses for the identical class of wait.
+    await waitFor(element(by.text('Login failed'))).toExist().withTimeout(15000);
     await element(by.text('OK')).tap();
     await expect(element(by.id('login-screen'))).toExist();
   });

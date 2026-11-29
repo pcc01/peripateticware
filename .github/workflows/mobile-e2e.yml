@@ -377,7 +377,22 @@ jobs:
   ios-e2e:
     name: iOS ${{ matrix.ios-version }} (${{ matrix.device }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    # 90 -> 150: a real run (commit c986086) showed ~22 minutes elapse
+    # between `detox test` starting and the FIRST test's first action even
+    # running — simulator boot + app install + WebDriverAgent/Detox
+    # framework attachment apparently costs far more on GitHub's shared
+    # macOS runners than on real hardware (confirmed via the same run's own
+    # local Mac equivalent: 10-20 SECONDS from launch to first action, not
+    # minutes). On top of that one-time cost, that run also hit Detox's
+    # already-documented "app perpetually busy" sync hang (see
+    # e2e/helpers.js's own root-cause comment) on 2 of 11 files even after
+    # this session's .toBeVisible()->toExist() fix — that fix addressed the
+    # matcher-driven CPU pathology, but Detox's own internal
+    # readiness-poll walks the view hierarchy independently of which
+    # matcher a test uses, so it isn't fully eliminated. 90 minutes wasn't
+    # enough runway for a complete run with both costs stacked; 150 gives
+    # real headroom instead of guessing at a second number blind.
+    timeout-minutes: 150
 
     strategy:
       fail-fast: false

@@ -415,7 +415,18 @@ jobs:
     # that step's own comment on the iOS 26 DeviceUnreachableException this
     # works around) — 20 flows x up to ~90s driver startup each is real
     # added time, not just headroom.
-    timeout-minutes: 90
+    # 90 -> 150: a real run (commit c986086) showed the equivalent Detox
+    # job needing far more than 90 minutes total — ~22 minutes of one-time
+    # simulator boot/app-install/WebDriverAgent-attachment cost on GitHub's
+    # shared macOS runners (vs. 10-20 seconds on real hardware) plus
+    # Detox's already-documented "app perpetually busy" sync hang hitting
+    # 2 of 11 files even after this session's toExist() fix (that fix
+    # addressed the matcher-driven CPU pathology; Detox's own internal
+    # readiness-poll walks the view hierarchy independently of which
+    # matcher a test uses, so it isn't fully eliminated). This job pays a
+    # similar per-flow driver-startup cost on top, so matching Detox's
+    # bump rather than guessing a separate number.
+    timeout-minutes: 150
 
     strategy:
       fail-fast: false
