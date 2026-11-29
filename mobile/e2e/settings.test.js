@@ -80,6 +80,24 @@ describe('Settings Screen', () => {
     // Selecting a row calls handleSelect(), which closes the modal before
     // onSelect() -- reopen it to check the selection actually stuck, rather
     // than asserting against a sheet that's no longer rendered.
+    //
+    // toBeVisible()+whileElement(), not a bare tap — a real run found
+    // language-picker-trigger only partially on-screen by the time this
+    // second tap runs ("View is not hittable... clipped by one or more of
+    // its superviews' bounds", visible height 23.67 of the view's full
+    // 48.33), landing Detox's default center-point tap in the clipped
+    // region. Re-selecting the locale re-renders VoicePicker/
+    // OfflineTranscriptionSettings below the Language section for the new
+    // language (see settings.tsx's own comments on both), which can change
+    // the ScrollView's total content height enough to shift this row
+    // slightly even though nothing above it in the tree changed height —
+    // scrolling it back into view defensively, same fix class as 9.4's
+    // Sign Out tap below, is more robust than assuming the scroll offset
+    // held steady across that re-render.
+    await waitFor(element(by.id('language-picker-trigger')))
+      .toBeVisible()
+      .whileElement(by.id('settings-scroll'))
+      .scroll(100, 'down');
     await element(by.id('language-picker-trigger')).tap();
 
     // Selection moved: checkmark now renders under Español's row, not
@@ -117,6 +135,13 @@ describe('Settings Screen', () => {
     // read it back out of AsyncStorage on mount (see handleSelectLocale's
     // sibling effect in settings.tsx) — Español should still be checked
     // without the user reselecting it. Reopen the modal to see the row.
+    //
+    // Scroll-into-view first — see 9.3's matching comment above for why a
+    // bare tap on this trigger isn't reliable.
+    await waitFor(element(by.id('language-picker-trigger')))
+      .toBeVisible()
+      .whileElement(by.id('settings-scroll'))
+      .scroll(100, 'down');
     await element(by.id('language-picker-trigger')).tap();
     await expect(
       element(by.text('✓').withAncestor(by.label('Español language')))
@@ -139,8 +164,17 @@ describe('Settings Screen', () => {
     // (x=422, y=39 — nowhere near the actual button) instead of either
     // failing cleanly or finding the real one, on API 30/33/35 alike.
     // Scroll it into view first rather than assume the initial viewport
-    // still reaches it.
-    await element(by.id('settings-screen')).swipe('up', 'fast', 0.9);
+    // still reaches it. A single fixed swipe(0.9) wasn't far enough on a
+    // real run (VoicePicker/OfflineTranscriptionSettings/AsrDiagnosticsPanel
+    // between Language and Sign Out push it further than one swipe
+    // travels) — "Sign out" came back with a degenerate zero-size visible
+    // rect, i.e. still fully off-screen. whileElement+scroll repeats in
+    // small increments until the button actually reports visible instead of
+    // gambling on one swipe's distance being enough.
+    await waitFor(element(by.text('Sign out')))
+      .toBeVisible()
+      .whileElement(by.id('settings-scroll'))
+      .scroll(200, 'down');
     await element(by.text('Sign out')).tap();
     // Alert.alert('Sign out', 'Are you sure?', [Cancel, Sign out]) — a native
     // OS confirm dialog, not a custom in-app component. First use of a

@@ -61,38 +61,82 @@ export function useGeofence({ centerLat, centerLon, radiusMeters = 200, enabled,
       console.log(`[useGeofence] permission status: ${status}`);
       if (status !== 'granted' || cancelled) return;
 
-      subRef.current = await Location.watchPositionAsync(
-        { accuracy: Location.Accuracy.Balanced, distanceInterval: 10 },
-        (loc) => {
-          const dist = haversineMeters(
-            loc.coords.latitude, loc.coords.longitude,
-            centerLat, centerLon
-          );
-          setDistanceMeters(Math.round(dist));
-          const inside = dist <= radiusMeters;
-          // Logged only on a boundary crossing, not every update, so this
-          // can't turn into per-second noise for a student on a long walk —
-          // but still gives a next CI failure's logcat/device log something
-          // concrete: did a location update ever arrive, and did it cross
-          // the radius, before the test's own timeout gave up. lastInsideRef
-          // (not the isInside state var) is what's compared against: state
-          // read inside this same long-lived callback would be stale for
-          // the same closure reason onExit needed a ref above. Not
-          // __DEV__-gated — see the matching comment on the permission-
-          // status log above; same reasoning applies here.
-          if (inside !== lastInsideRef.current) {
-            console.log(`[useGeofence] crossed boundary: inside=${inside} dist=${Math.round(dist)}m`);
-          }
-          lastInsideRef.current = inside;
-          setIsInside(inside);
-
-          // Throttle exit callbacks to once per 30s
-          if (!inside && onExitRef.current && Date.now() - lastExitRef.current > 30_000) {
-            lastExitRef.current = Date.now();
-            onExitRef.current();
-          }
+      const onLocation = (loc: Location.LocationObject) => {
+        const dist = haversineMeters(
+          loc.coords.latitude, loc.coords.longitude,
+          centerLat, centerLon
+        );
+        setDistanceMeters(Math.round(dist));
+        const inside = dist <= radiusMeters;
+        // Logged only on a boundary crossing, not every update, so this
+        // can't turn into per-second noise for a student on a long walk —
+        // but still gives a next CI failure's logcat/device log something
+        // concrete: did a location update ever arrive, and did it cross
+        // the radius, before the test's own timeout gave up. lastInsideRef
+        // (not the isInside state var) is what's compared against: state
+        // read inside this same long-lived callback would be stale for
+        // the same closure reason onExit needed a ref above. Not
+        // __DEV__-gated — see the matching comment on the permission-
+        // status log above; same reasoning applies here.
+        if (inside !== lastInsideRef.current) {
+          console.log(`[useGeofence] crossed boundary: inside=${inside} dist=${Math.round(dist)}m`);
         }
-      );
+        lastInsideRef.current = inside;
+        setIsInside(inside);
+
+        // Throttle exit callbacks to once per 30s
+        if (!inside && onExitRef.current && Date.now() - lastExitRef.current > 30_000) {
+          lastExitRef.current = Date.now();
+          onExitRef.current();
+        }
+      };
+
+      // ROOT CAUSE (confirmed by reading expo-location's own native source,
+      // node_modules/expo-location/ios/Providers/LocationsStreamer.swift +
+      // LocationModule.swift's watchPositionImplAsync): CLLocationManager's
+      // didFailWithError — which iOS can call for a purely transient,
+      // expected-to-self-resolve condition like kCLErrorLocationUnknown,
+      // not just a real failure — ends the native AsyncThrowingStream for
+      // good. The `for try await` loop in watchPositionImplAsync then exits
+      // permanently; no further didUpdateLocations calls ever reach JS
+      // again for that watch, even though CoreLocation keeps calling the
+      // native delegate just fine (confirmed via a real device log: a
+      // didFailWithError at 16:05:06.764 was immediately followed by a
+      // didUpdateLocations at 16:05:06.769 that the JS side never saw).
+      // There's no retry on the native side, so without this errorHandler
+      // (the previous 2-arg watchPositionAsync call here had none) a
+      // single transient hiccup — on the Simulator from a rapid setLocation
+      // sequence, or on a real device from a few seconds of GPS/signal
+      // loss — would silently kill geofencing for the rest of the session.
+      // Resubscribing is the only recovery available at this layer; the
+      // dead stream can't be revived, only replaced.
+      const startWatching = async () => {
+        if (cancelled) return;
+        const sub = await Location.watchPositionAsync(
+          { accuracy: Location.Accuracy.Balanced, distanceInterval: 10 },
+          onLocation,
+          (errorMessage) => {
+            console.log(`[useGeofence] watcher error, resubscribing: ${errorMessage}`);
+            // The dead watchId's own JS-side callback/error-handler map
+            // entries (expo-location's LocationSubscriber/
+            // LocationErrorSubscriber) otherwise just accumulate across
+            // however many times this fires in one long Inquiry session.
+            subRef.current?.remove();
+            startWatching();
+          }
+        );
+        // Unmounted while watchPositionAsync's own permission/setup await
+        // above was in flight — the effect cleanup below already ran (and
+        // had nothing to remove() yet), so this now-orphaned subscription
+        // has to clean itself up rather than overwrite subRef.current after
+        // the fact.
+        if (cancelled) {
+          sub.remove();
+          return;
+        }
+        subRef.current = sub;
+      };
+      await startWatching();
     })();
 
     return () => {

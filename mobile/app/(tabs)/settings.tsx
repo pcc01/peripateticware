@@ -187,7 +187,7 @@ export default function SettingsScreen() {
 
   return (
     <SafeAreaView testID="settings-screen" style={[styles.root, { backgroundColor: theme.bg }]}>
-      <ScrollView contentContainerStyle={{ padding: 16, gap: 20 }}>
+      <ScrollView testID="settings-scroll" contentContainerStyle={{ padding: 16, gap: 20 }}>
         <Text style={[styles.title, { fontFamily: theme.fontHead, color: theme.text }]}>{t('tabs.settings', 'Settings')}</Text>
 
         {/* User info */}
