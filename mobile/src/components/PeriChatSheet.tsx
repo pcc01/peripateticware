@@ -5,7 +5,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   View, Text, TextInput, StyleSheet, TouchableOpacity,
-  FlatList, ActivityIndicator, KeyboardAvoidingView, Platform, Modal,
+  FlatList, ActivityIndicator, Keyboard, Platform, Modal,
 } from 'react-native';
 import { Theme } from '@/src/theme/tokens';
 import CrowAvatar from '@/src/components/CrowAvatar';
@@ -95,6 +95,33 @@ export default function PeriChatSheet({
   // local-mirror check below resolves -- never blocks connect/reflect for
   // anything but a hunt that's genuinely still in progress.
   const [huntComplete, setHuntComplete] = useState(true);
+
+  // Manual keyboard tracking, not KeyboardAvoidingView — a real run showed
+  // KeyboardAvoidingView's behavior="padding" not engaging at all inside
+  // this Modal's presentationStyle="formSheet" on iOS: the input row and
+  // send button were fully hidden behind the keyboard rather than pushed
+  // above it (confirmed via screenshot — nothing rendered in the gap
+  // between the message list and the keyboard's top edge at all, not even
+  // partially). KeyboardAvoidingView measures the keyboard's intersection
+  // with its own view's frame in the MAIN window, which a formSheet's
+  // separate presented-view-controller geometry doesn't reliably match (the
+  // same class of issue this file's own header comment already documents
+  // for Android's Modal auto-resize). Reading the keyboard's reported
+  // height directly from Keyboard's own events and applying it as the
+  // input row's bottom margin sidesteps that frame-measurement mismatch
+  // entirely — iOS only; Android still needs none of this per the header
+  // comment (its Dialog window already resizes on its own).
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const showSub = Keyboard.addListener('keyboardWillShow', (e) => setKeyboardHeight(e.endCoordinates.height));
+    const hideSub = Keyboard.addListener('keyboardWillHide', () => setKeyboardHeight(0));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
   useEffect(() => {
     const waypoints = wayfinding?.waypoints ?? [];
     if (!wayfinding?.enabled || waypoints.length === 0) {
@@ -344,12 +371,16 @@ export default function PeriChatSheet({
   // comes from MainActivity's manifest windowSoftInputMode="adjustResize"
   // directly rather than RN's Modal code, but the conclusion — Android
   // needs no JS-side keyboard-avoiding behavior here — is the same).
+  //
+  // formSheet fixed the pageSheet-era bug this comment used to describe,
+  // but a later run found KeyboardAvoidingView itself not engaging at all
+  // inside this Modal on iOS — see the keyboardHeight state/effect above
+  // for why and the manual margin applied to inputRow below instead.
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="formSheet" onRequestClose={handleClose}>
-      <KeyboardAvoidingView
+      <View
         testID="peri-chat-sheet"
         style={[styles.root, { backgroundColor: theme.bg }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         {/* Header */}
         <View style={[styles.header, { borderBottomColor: theme.border }]}>
@@ -371,10 +402,10 @@ export default function PeriChatSheet({
             text entry box"): this FlatList had no `style` prop, only
             `contentContainerStyle` (which only sizes its own scrollable
             content, not the FlatList's own box). Without flex:1 here, this
-            list doesn't shrink when KeyboardAvoidingView's "padding"
-            behavior reduces the available height for the keyboard -- the
-            input row below it gets pushed off the bottom of the screen
-            instead. CaptureSheet.tsx's equivalent Note-mode TextInput
+            list doesn't shrink to make room when the input row below it
+            gains its own keyboardHeight bottom margin (see that state/
+            effect above) -- the input row gets pushed off the bottom of
+            the screen instead. CaptureSheet.tsx's equivalent Note-mode TextInput
             works today because it's already wrapped in an explicitly
             flex:1 container; this list needed the same. */}
         <FlatList
@@ -412,7 +443,7 @@ export default function PeriChatSheet({
         )}
 
         {/* Input */}
-        <View style={[styles.inputRow, { borderTopColor: theme.border, backgroundColor: theme.surface }]}>
+        <View style={[styles.inputRow, { borderTopColor: theme.border, backgroundColor: theme.surface, marginBottom: keyboardHeight }]}>
           <TextInput
             testID="peri-chat-input"
             style={[styles.input, {
@@ -442,7 +473,7 @@ export default function PeriChatSheet({
             <Text style={styles.sendIcon}>↑</Text>
           </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

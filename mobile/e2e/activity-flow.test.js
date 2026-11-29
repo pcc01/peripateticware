@@ -13,7 +13,20 @@ const { loginAsStudent } = require('./helpers');
 // thread instead, which doesn't depend on the inference backend being up.
 describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () => {
   beforeAll(async () => {
-    await device.launchApp({ delete: true, newInstance: true });
+    // permissions: { location: 'always' } — without this, reaching the
+    // Inquiry phase below (4.4/4.5) mounts useGeofence.ts for the first
+    // time in this file's own app session, which calls
+    // Location.requestForegroundPermissionsAsync() and triggers a real,
+    // undismissed OS permission dialog that then covers every later tap
+    // ("View is not visible: System alert is shown on screen" on 4.6/4.7/4.8's
+    // "💬 Ask Peri" and 6.1-6.4's "Done capturing — reflect"). Same pre-grant
+    // + dismiss pattern geofence.test.js already uses for the identical
+    // useGeofence.ts permission prompt.
+    await device.launchApp({
+      delete: true,
+      newInstance: true,
+      permissions: { location: 'always' },
+    });
     await loginAsStudent();
     await waitFor(element(by.text('Creek Habitat Study'))).toExist().withTimeout(15000);
     await element(by.text('Creek Habitat Study')).tap();
@@ -47,6 +60,16 @@ describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () =
     // its own later runs — this just mirrors that already-proven number
     // onto the Detox copy of the same assertion, which never got the fix.
     await waitFor(element(by.text('Observe & Capture'))).toExist().withTimeout(35000);
+
+    // Optional dismiss for the OS location dialog — see beforeAll's comment
+    // above. The permissions pre-grant hasn't been caught failing to
+    // suppress this on Detox specifically, but useGeofence.ts's own
+    // requestForegroundPermissionsAsync() call just fired for the first
+    // time in this test file as Inquiry mounted above; if a dialog ever
+    // does slip through here, it would otherwise sit on screen covering
+    // every tap in the next two tests. Cheap, harmless no-op on every run
+    // where it doesn't appear — same as geofence.test.js's matching step.
+    await element(by.text('While using the app')).tap().catch(() => {});
   });
 
   it('4.6/4.7/4.8 — opens Ask Peri, sends a message, and dismisses the sheet', async () => {
