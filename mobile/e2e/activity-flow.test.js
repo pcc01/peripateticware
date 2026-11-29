@@ -1,3 +1,4 @@
+const { Client } = require('pg');
 const { loginAsStudent } = require('./helpers');
 
 // Covers MANUAL_TESTING_GUIDE.md section 4 "Activity Flow" (Brief → Orient →
@@ -31,6 +32,52 @@ describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () =
     await waitFor(element(by.text('Creek Habitat Study'))).toExist().withTimeout(15000);
     await element(by.text('Creek Habitat Study')).tap();
     await waitFor(element(by.id('activity-screen'))).toExist().withTimeout(10000);
+  });
+
+  afterAll(async () => {
+    // 6.1-6.4 below really submits "Creek Habitat Study" to the backend —
+    // that's a durable is_submitted=true row in student_notebooks for the
+    // seeded student@test.local account, not local app state.
+    // device.launchApp({ delete: true }) only wipes local app storage, so
+    // without this cleanup, every run after the first one would find the
+    // activity already submitted and fail tapping "Submit field work"
+    // (confirmed via a real repro — see that test's own comment). No
+    // unsubmit/delete endpoint exists on the backend, and adding one
+    // purely for test cleanup would be new production API surface on a
+    // children's-data app; deleting the row directly over Postgres from
+    // this test-only Node process (never bundled into the app — Metro
+    // only bundles what app/ and src/ import, and this runs only under
+    // `detox test`) avoids that entirely.
+    //
+    // Deliberately hardcoded, not read from DATABASE_URL or any other env
+    // var: the only thing this should ever be able to reach is the
+    // ephemeral local/CI test Postgres this same job already stood up
+    // itself (see .github/workflows/mobile-e2e.yml's "Start Postgres +
+    // Redis" step and backend/startup.py's seed_test_accounts — same
+    // test_user/test_password/test_db/localhost:5432 those use). No
+    // configurability means no way to point this at the wrong database by
+    // mistake.
+    const client = new Client({
+      host: 'localhost',
+      port: 5432,
+      user: 'test_user',
+      password: 'test_password',
+      database: 'test_db',
+    });
+    try {
+      await client.connect();
+      await client.query(
+        `DELETE FROM student_notebooks WHERE student_id = (SELECT id FROM users WHERE email = $1)`,
+        ['student@test.local']
+      );
+    } catch (e) {
+      // Best-effort — a real submission this run isn't invalidated by a
+      // failed cleanup, it just leaves next run's own first attempt to
+      // deal with (and log) the same not-yet-reset state again.
+      console.log(`[cleanup] could not reset student_notebooks: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      await client.end().catch(() => {});
+    }
   });
 
   it('4.1 — Brief phase shows title, description, and the start CTA', async () => {
@@ -114,17 +161,15 @@ describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () =
     await element(by.id('activity-content-scroll')).scrollTo('bottom');
     // If this ever comes back "No elements found for Submit field work"
     // with the hierarchy dump showing a disabled "Submitted ✓" button
-    // instead: that's local test-data staleness, not a real bug. Found via
-    // a real repro — app/activity/[id].tsx loads an existing
-    // student_notebooks row's is_submitted on mount (fetchNotebookEntryForActivity),
-    // and device.launchApp({ delete: true }) only wipes local app storage,
-    // never the backend's own persistent DB. A prior LOCAL run of this
-    // same test against this same long-lived local backend had already
-    // submitted this exact activity for the seeded student account, so
-    // every run after it correctly (not buggily) loaded as
-    // already-submitted. Can't happen in real CI (fresh DB every run);
-    // locally, `DELETE FROM student_notebooks WHERE student_id = (SELECT
-    // id FROM users WHERE email = 'student@test.local')` resets it.
+    // instead: that's this describe block's own afterAll cleanup (above)
+    // not having run or having failed to reach Postgres — not a real app
+    // bug. app/activity/[id].tsx loads an existing student_notebooks row's
+    // is_submitted on mount (fetchNotebookEntryForActivity), and
+    // device.launchApp({ delete: true }) only wipes local app storage,
+    // never the backend's own persistent DB, so a prior run's real
+    // submission otherwise sticks around for every run after it. See the
+    // afterAll above for the full story (found via a real repro, before
+    // that cleanup existed).
     await element(by.text('Submit field work')).tap();
 
     // 10000ms -> 20000ms: a real CI run (API 35 only, not 33/30/24 in the
