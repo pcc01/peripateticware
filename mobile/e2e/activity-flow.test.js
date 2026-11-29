@@ -92,14 +92,39 @@ describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () =
     await expect(element(by.text('Make Meaning'))).toExist();
 
     await element(by.id('reflection-input')).typeText('The creek water was clearer than I expected.');
-    // reflection-input is multiline, so there's no return key to blur it and
-    // dismiss the keyboard (see app/activity/[id].tsx's own comment above
-    // ReflectPhase) -- on Android the window resizes (adjustResize) rather
-    // than overlaying, but that still leaves the Submit button sitting right
-    // at the new, shorter viewport edge, under Espresso's 75%-visible-area
-    // bar. Scroll it fully into view first, same idiom progress.test.js
-    // already uses for its own scroll testID.
+    // reflection-input is multiline, so there's no return key to blur it —
+    // app/activity/[id].tsx's ReflectPhase renders a dedicated
+    // InputAccessoryView "Done" button (testID reflection-input-done,
+    // iOS-only) for exactly this. Explicitly dismissing first rather than
+    // relying on scrollTo('bottom') alone to reveal the Submit button past
+    // the keyboard; harmless no-op cost either way, but see this test's
+    // "Submit field work" step below for what actually turned out to be
+    // the one real failure mode found chasing this (not a keyboard/layout
+    // race after all).
+    if (device.getPlatform() === 'ios') {
+      await element(by.id('reflection-input-done')).tap();
+    }
+    // Android's window resizes (adjustResize) rather than overlaying, so
+    // there's nothing to explicitly dismiss there (no InputAccessoryView
+    // exists on that platform either — see ReflectPhase's own comment), but
+    // that still leaves the Submit button sitting right at the new,
+    // shorter viewport edge, under Espresso's 75%-visible-area bar. Scroll
+    // it fully into view, same idiom progress.test.js already uses for its
+    // own scroll testID.
     await element(by.id('activity-content-scroll')).scrollTo('bottom');
+    // If this ever comes back "No elements found for Submit field work"
+    // with the hierarchy dump showing a disabled "Submitted ✓" button
+    // instead: that's local test-data staleness, not a real bug. Found via
+    // a real repro — app/activity/[id].tsx loads an existing
+    // student_notebooks row's is_submitted on mount (fetchNotebookEntryForActivity),
+    // and device.launchApp({ delete: true }) only wipes local app storage,
+    // never the backend's own persistent DB. A prior LOCAL run of this
+    // same test against this same long-lived local backend had already
+    // submitted this exact activity for the seeded student account, so
+    // every run after it correctly (not buggily) loaded as
+    // already-submitted. Can't happen in real CI (fresh DB every run);
+    // locally, `DELETE FROM student_notebooks WHERE student_id = (SELECT
+    // id FROM users WHERE email = 'student@test.local')` resets it.
     await element(by.text('Submit field work')).tap();
 
     // 10000ms -> 20000ms: a real CI run (API 35 only, not 33/30/24 in the
