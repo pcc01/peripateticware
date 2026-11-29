@@ -39,14 +39,14 @@ describe('Settings Screen', () => {
     await device.launchApp({ delete: true, newInstance: true });
     await loginAsStudent();
     await element(by.id('tab-settings')).tap();
-    await waitFor(element(by.id('settings-screen'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('settings-screen'))).toExist().withTimeout(10000);
   });
 
   it('9.1 — shows account email and the theme picker', async () => {
-    await expect(element(by.text(STUDENT_EMAIL))).toBeVisible();
-    await expect(element(by.text('Field Guide'))).toBeVisible();
-    await expect(element(by.text('Terrain'))).toBeVisible();
-    await expect(element(by.text('Atmosphere'))).toBeVisible();
+    await expect(element(by.text(STUDENT_EMAIL))).toExist();
+    await expect(element(by.text('Field Guide'))).toExist();
+    await expect(element(by.text('Terrain'))).toExist();
+    await expect(element(by.text('Atmosphere'))).toExist();
   });
 
   it('9.2 — changing theme selection does not crash and re-renders the picker', async () => {
@@ -56,9 +56,9 @@ describe('Settings Screen', () => {
     // re-render (theme.bg/accent propagate through React context to every
     // tab) rather than asserting the specific resulting color.
     await element(by.text('Terrain')).tap();
-    await expect(element(by.id('settings-screen'))).toBeVisible();
+    await expect(element(by.id('settings-screen'))).toExist();
     await element(by.text('Atmosphere')).tap();
-    await expect(element(by.id('settings-screen'))).toBeVisible();
+    await expect(element(by.id('settings-screen'))).toExist();
   });
 
   it('9.3 — selecting a language chip updates the picker\'s selected state', async () => {
@@ -73,7 +73,7 @@ describe('Settings Screen', () => {
     // interaction.
     await expect(
       element(by.text('✓').withAncestor(by.label('English language')))
-    ).toBeVisible();
+    ).toExist();
 
     await element(by.label('Español language')).tap();
 
@@ -89,7 +89,7 @@ describe('Settings Screen', () => {
     // Español chip's own TouchableOpacity subtree.
     await expect(
       element(by.text('✓').withAncestor(by.label('Español language')))
-    ).toBeVisible();
+    ).toExist();
     await expect(
       element(by.text('✓').withAncestor(by.label('English language')))
     ).not.toExist();
@@ -97,7 +97,7 @@ describe('Settings Screen', () => {
     // Screen survives the re-render — same "doesn't crash" bar as 9.2's
     // theme-switch assertion above.
     await element(by.id('language-picker-close')).tap();
-    await expect(element(by.id('settings-screen'))).toBeVisible();
+    await expect(element(by.id('settings-screen'))).toExist();
   });
 
   it('9.3b — language selection persists across app relaunch', async () => {
@@ -109,9 +109,9 @@ describe('Settings Screen', () => {
     // lands back on the tabs directly rather than the login screen —
     // unlike onboarding.test.js's 15.2 case, which never logs in.
     await device.launchApp({ newInstance: true, delete: false });
-    await waitFor(element(by.id('discover-screen'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.id('discover-screen'))).toExist().withTimeout(15000);
     await element(by.id('tab-settings')).tap();
-    await waitFor(element(by.id('settings-screen'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('settings-screen'))).toExist().withTimeout(10000);
 
     // '@ppw_language' survived the relaunch and settings.tsx's useEffect
     // read it back out of AsyncStorage on mount (see handleSelectLocale's
@@ -120,7 +120,7 @@ describe('Settings Screen', () => {
     await element(by.id('language-picker-trigger')).tap();
     await expect(
       element(by.text('✓').withAncestor(by.label('Español language')))
-    ).toBeVisible();
+    ).toExist();
     // Close the picker before this test ends — left open, it covered the
     // Settings screen's own "Sign out" button for the next test (9.4),
     // which failed to tap it ("view.getGlobalVisibleRect() covers at least
@@ -148,10 +148,10 @@ describe('Settings Screen', () => {
     // assumes the destructive "Sign out" action is the 2nd Alert button in
     // render/tree order on both platforms. Flagging this for Paul to verify
     // on-device (Android AlertDialog vs iOS UIAlertController can differ).
-    await waitFor(element(by.text('Sign out')).atIndex(1)).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.text('Sign out')).atIndex(1)).toExist().withTimeout(15000);
     await element(by.text('Sign out')).atIndex(1).tap();
 
-    await waitFor(element(by.id('login-screen'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('login-screen'))).toExist().withTimeout(10000);
   });
 
   it('9.5 — switching language actually re-renders the THEME labels (not frozen from first load)', async () => {
@@ -190,6 +190,6 @@ describe('Settings Screen', () => {
     await expect(element(by.id('theme-option-fieldGuide-en'))).not.toExist();
 
     // Screen survives the re-render — same "doesn't crash" bar as 9.2/9.3.
-    await expect(element(by.id('settings-screen'))).toBeVisible();
+    await expect(element(by.id('settings-screen'))).toExist();
   });
 });

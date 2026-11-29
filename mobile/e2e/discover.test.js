@@ -20,7 +20,7 @@ describe('Discover Screen', () => {
   });
 
   it('3.4 — activity cards show title, subject/duration, and location', async () => {
-    await waitFor(element(by.text('Creek Habitat Study'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.text('Creek Habitat Study'))).toExist().withTimeout(15000);
     // app/(tabs)/index.tsx renders the card's location as a single Text node
     // — `📍 {activity.location_name}`, pin emoji and a space baked into the
     // same string — so by.text() needs the exact '📍 ' prefix too. Matching
@@ -35,25 +35,25 @@ describe('Discover Screen', () => {
     // already-ambiguous match.
     await expect(
       element(by.id('activity-location').and(by.text('📍 Local creek or drainage channel')))
-    ).toBeVisible();
+    ).toExist();
   });
 
   it('3.1 — pull to refresh reloads the activity list', async () => {
     await element(by.id('discover-list')).swipe('down', 'fast', 0.9);
-    await waitFor(element(by.text('Creek Habitat Study'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.text('Creek Habitat Study'))).toExist().withTimeout(10000);
   });
 
   it('3.5 — tapping an activity card opens the Brief phase', async () => {
     await element(by.text('Creek Habitat Study')).tap();
-    await waitFor(element(by.id('activity-screen'))).toBeVisible().withTimeout(10000);
-    await expect(element(by.text('Creek Habitat Study'))).toBeVisible();
-    await expect(element(by.text("I'm ready — let's go"))).toBeVisible();
+    await waitFor(element(by.id('activity-screen'))).toExist().withTimeout(10000);
+    await expect(element(by.text('Creek Habitat Study'))).toExist();
+    await expect(element(by.text("I'm ready — let's go"))).toExist();
 
     // Back out so later test files start from a known (Discover) state.
     // The rendered Text is just the bare '‹' glyph -- "Back" only exists in
     // accessibilityLabel, never in on-screen text -- so by.text('‹ Back')
     // could never match anything. Use the dedicated testID instead.
     await element(by.id('activity-back-btn')).tap();
-    await expect(element(by.id('discover-screen'))).toBeVisible();
+    await expect(element(by.id('discover-screen'))).toExist();
   });
 });

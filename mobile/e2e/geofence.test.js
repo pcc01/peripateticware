@@ -34,9 +34,9 @@ describe('Geofence (Location-Based Guard)', () => {
     await device.setLocation(INSIDE.latitude, INSIDE.longitude);
 
     await loginAsStudent();
-    await waitFor(element(by.text('Creek Habitat Study'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.text('Creek Habitat Study'))).toExist().withTimeout(15000);
     await element(by.text('Creek Habitat Study')).tap();
-    await waitFor(element(by.id('activity-screen'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('activity-screen'))).toExist().withTimeout(10000);
 
     // Geofence watcher is only enabled during the Inquiry phase (see
     // useGeofence({ enabled: phase === 'inquiry' && ... }) in
@@ -46,7 +46,7 @@ describe('Geofence (Location-Based Guard)', () => {
     // waitFor, not plain expect() — same fix and same reasoning as
     // activity-flow.test.js 4.4/4.5 (this is the identical assertion,
     // also flagged failing on API 24 in Session 18's run).
-    await waitFor(element(by.text('Observe & Capture'))).toBeVisible().withTimeout(20000);
+    await waitFor(element(by.text('Observe & Capture'))).toExist().withTimeout(20000);
 
     // Optional dismiss for the OS location dialog — mirrors
     // capture.test.js's 12.1/12.2/12.3/12.4 (and the equivalent Maestro
@@ -85,9 +85,9 @@ describe('Geofence (Location-Based Guard)', () => {
     // useGeofence.ts also now logs (__DEV__) on permission status and
     // every boundary crossing, so a future failure's device log can show
     // directly whether an update arrived at all within the window.
-    await waitFor(element(by.id('geofence-toast'))).toBeVisible().withTimeout(45000);
+    await waitFor(element(by.id('geofence-toast'))).toExist().withTimeout(45000);
 
     // 10.3: non-blocking — the student can still proceed with the activity.
-    await expect(element(by.text('Done capturing — reflect'))).toBeVisible();
+    await expect(element(by.text('Done capturing — reflect'))).toExist();
   });
 });

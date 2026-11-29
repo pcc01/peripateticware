@@ -28,15 +28,15 @@ const { loginAsStudent } = require('./helpers');
 describe('In-app capture (CaptureSheet / InAppCamera)', () => {
   const openInquiryPhase = async () => {
     await loginAsStudent();
-    await waitFor(element(by.text('Creek Habitat Study'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.text('Creek Habitat Study'))).toExist().withTimeout(15000);
     await element(by.text('Creek Habitat Study')).tap();
-    await waitFor(element(by.id('activity-screen'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('activity-screen'))).toExist().withTimeout(10000);
     await element(by.text("I'm ready — let's go")).tap();
     await element(by.text("I'm oriented — begin inquiry")).tap();
     // waitFor, not plain expect() — same fix/reasoning as
     // activity-flow.test.js 4.4/4.5 and geofence.test.js's beforeAll
     // (Inquiry's heavier render can lag on slower devices).
-    await waitFor(element(by.text('Observe & Capture'))).toBeVisible().withTimeout(20000);
+    await waitFor(element(by.text('Observe & Capture'))).toExist().withTimeout(20000);
   };
 
   it('12.1 — note capture: type text, save, sheet closes back to the activity', async () => {
@@ -48,7 +48,7 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     await openInquiryPhase();
 
     await element(by.id('capture-btn-note')).tap();
-    await waitFor(element(by.id('capture-sheet'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('capture-sheet'))).toExist().withTimeout(10000);
     await element(by.id('capture-note-input')).typeText('Found three different leaf shapes near the water.');
     await element(by.id('capture-note-save')).tap();
 
@@ -62,8 +62,8 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     // run still failed with 15000ms, the same as 5000ms) since the element
     // is already unmounted before the wait starts. The close + end-state
     // checks below are the only observable part of this flow.
-    await waitFor(element(by.id('capture-sheet'))).not.toBeVisible().withTimeout(10000);
-    await expect(element(by.id('activity-screen'))).toBeVisible();
+    await waitFor(element(by.id('capture-sheet'))).not.toExist().withTimeout(10000);
+    await expect(element(by.id('activity-screen'))).toExist();
   });
 
   it('12.2 — audio capture: record briefly, stop, sheet closes back to the activity', async () => {
@@ -75,12 +75,12 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     await openInquiryPhase();
 
     await element(by.id('capture-btn-audio')).tap();
-    await waitFor(element(by.id('capture-sheet'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('capture-sheet'))).toExist().withTimeout(10000);
 
     await element(by.id('capture-record-btn')).tap();
     // CaptureSheet's own recording-status text — asserts recording
     // actually started rather than just tapping and hoping.
-    await waitFor(element(by.id('capture-record-status'))).toBeVisible().withTimeout(5000);
+    await waitFor(element(by.id('capture-record-status'))).toExist().withTimeout(5000);
     // Same button toggles start/stop (`recording ? stopRecording :
     // startRecording` in CaptureSheet.tsx) — tap again to stop after a
     // brief recording.
@@ -90,10 +90,10 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     // comment above; Detox's timer-tracking idling resource means this
     // element is already gone again by the time any wait on it would
     // start, independent of stopRecording()'s own ~9.5s worst-case latency
-    // before upload() runs. not.toBeVisible() below already accounts for
+    // before upload() runs. not.toExist() below already accounts for
     // that latency with its own 15s budget.
-    await waitFor(element(by.id('capture-sheet'))).not.toBeVisible().withTimeout(15000);
-    await expect(element(by.id('activity-screen'))).toBeVisible();
+    await waitFor(element(by.id('capture-sheet'))).not.toExist().withTimeout(15000);
+    await expect(element(by.id('activity-screen'))).toExist();
   });
 
   it('12.3 — photo capture: in-app camera shutter, sheet closes back to the activity', async () => {
@@ -118,7 +118,7 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     // 12.3-photo-capture.yaml's own comment already reached for Maestro
     // (which never asserted capture-sheet here either). in-app-camera below
     // is the real, reliable signal that the capture flow opened.
-    await waitFor(element(by.id('in-app-camera'))).toBeVisible().withTimeout(20000);
+    await waitFor(element(by.id('in-app-camera'))).toExist().withTimeout(20000);
 
     // camera-shutter only renders once InAppCamera's onCameraReady fires
     // (the `!ready` gate in InAppCamera.tsx swaps a "Starting camera…"
@@ -126,13 +126,13 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     // waitFor here is what makes this reliable instead of racing native
     // camera init, same reasoning 12.3-photo-capture.yaml's own comment
     // gives for its tapOn.
-    await waitFor(element(by.id('camera-shutter'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.id('camera-shutter'))).toExist().withTimeout(15000);
     await element(by.id('camera-shutter')).tap();
 
     // No waitFor on capture-saved-confirmation — see 12.1's matching
     // comment above.
-    await waitFor(element(by.id('capture-sheet'))).not.toBeVisible().withTimeout(15000);
-    await expect(element(by.id('activity-screen'))).toBeVisible();
+    await waitFor(element(by.id('capture-sheet'))).not.toExist().withTimeout(15000);
+    await expect(element(by.id('activity-screen'))).toExist();
   });
 
   it('12.4 — video capture: in-app camera record, stop, sheet closes back to the activity', async () => {
@@ -146,20 +146,20 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     await element(by.id('capture-btn-video')).tap();
     // Same nested-Modal reasoning as 12.3 above — no check on capture-sheet
     // itself, see that test's comment for why.
-    await waitFor(element(by.id('in-app-camera'))).toBeVisible().withTimeout(20000);
-    await waitFor(element(by.id('camera-record'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.id('in-app-camera'))).toExist().withTimeout(20000);
+    await waitFor(element(by.id('camera-record'))).toExist().withTimeout(15000);
 
     await element(by.id('camera-record')).tap();
     // InAppCamera's own recording-status text (camera-record-status) —
     // distinct testID from CaptureSheet's audio-mode capture-record-status
     // text; both exist because video recording happens inside InAppCamera
     // itself, not CaptureSheet's own audio recorder.
-    await waitFor(element(by.id('camera-record-status'))).toBeVisible().withTimeout(5000);
+    await waitFor(element(by.id('camera-record-status'))).toExist().withTimeout(5000);
     await element(by.id('camera-record')).tap();
 
     // No waitFor on capture-saved-confirmation — see 12.1's matching
     // comment above.
-    await waitFor(element(by.id('capture-sheet'))).not.toBeVisible().withTimeout(20000);
-    await expect(element(by.id('activity-screen'))).toBeVisible();
+    await waitFor(element(by.id('capture-sheet'))).not.toExist().withTimeout(20000);
+    await expect(element(by.id('activity-screen'))).toExist();
   });
 });

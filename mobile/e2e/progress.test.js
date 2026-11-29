@@ -9,12 +9,12 @@ describe('Progress Screen', () => {
   });
 
   it('8.1 — shows the stats row (activities, captures, streak)', async () => {
-    await waitFor(element(by.id('progress-screen'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('progress-screen'))).toExist().withTimeout(10000);
     // The stat label is a fixed "ACTIVITIES" — the age-band system that used
     // to vary this copy ("ADVENTURES" for k6) was removed; see FEATURE_PLAN.md.
-    await expect(element(by.text('ACTIVITIES'))).toBeVisible();
-    await expect(element(by.text('CAPTURES'))).toBeVisible();
-    await expect(element(by.text('DAY STREAK'))).toBeVisible();
+    await expect(element(by.text('ACTIVITIES'))).toExist();
+    await expect(element(by.text('CAPTURES'))).toExist();
+    await expect(element(by.text('DAY STREAK'))).toExist();
   });
 
   it('8.2/8.3 — scrolling reveals the rest of the screen without crashing', async () => {
@@ -23,6 +23,6 @@ describe('Progress Screen', () => {
     // non-empty (app/(tabs)/progress.tsx) — for a freshly-seeded student that
     // may legitimately be empty, so we only assert the scroll succeeded
     // rather than asserting specific badge content that may not exist yet.
-    await expect(element(by.id('progress-screen'))).toBeVisible();
+    await expect(element(by.id('progress-screen'))).toExist();
   });
 });

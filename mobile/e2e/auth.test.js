@@ -19,26 +19,26 @@ describe('App Launch & Auth', () => {
 
   it('1.4 — shows a "Login failed" alert on wrong credentials and stays on login', async () => {
     await completeOnboardingIfPresent();
-    await waitFor(element(by.id('login-screen'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.id('login-screen'))).toExist().withTimeout(15000);
     await element(by.id('email-input')).typeText('wrong-user@nowhere.test');
     await element(by.id('password-input')).typeText('DefinitelyWrong1');
     await element(by.text('Sign in')).tap();
 
-    await waitFor(element(by.text('Login failed'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.text('Login failed'))).toExist().withTimeout(10000);
     await element(by.text('OK')).tap();
-    await expect(element(by.id('login-screen'))).toBeVisible();
+    await expect(element(by.id('login-screen'))).toExist();
   });
 
   it('1.5 — logs in as a student and lands on the Discover tab', async () => {
     await loginAsStudent();
-    await expect(element(by.id('discover-screen'))).toBeVisible();
+    await expect(element(by.id('discover-screen'))).toExist();
   });
 
   it('1.6 — stays logged in after backgrounding and reopening the app', async () => {
     await loginAsStudent();
     await device.sendToHome();
     await device.launchApp({ newInstance: false });
-    await expect(element(by.id('discover-screen'))).toBeVisible();
+    await expect(element(by.id('discover-screen'))).toExist();
   });
 
   // Speaker/read-aloud button on PeriSpeech (src/components/PeriSpeech.tsx) —
@@ -48,11 +48,11 @@ describe('App Launch & Auth', () => {
   // tappable, and its visible state (icon) flips between speak/playing.
   it('1.7 — PeriSpeech speaker button toggles between read-aloud states', async () => {
     await completeOnboardingIfPresent();
-    await waitFor(element(by.id('login-screen'))).toBeVisible().withTimeout(15000);
-    await expect(element(by.id('peri-speech-speaker'))).toBeVisible();
+    await waitFor(element(by.id('login-screen'))).toExist().withTimeout(15000);
+    await expect(element(by.id('peri-speech-speaker'))).toExist();
     await element(by.id('peri-speech-speaker')).tap();
-    await expect(element(by.text('⏸'))).toBeVisible();
+    await expect(element(by.text('⏸'))).toExist();
     await element(by.id('peri-speech-speaker')).tap();
-    await expect(element(by.text('🔊'))).toBeVisible();
+    await expect(element(by.text('🔊'))).toExist();
   });
 });

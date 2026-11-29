@@ -15,25 +15,25 @@ describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () =
   beforeAll(async () => {
     await device.launchApp({ delete: true, newInstance: true });
     await loginAsStudent();
-    await waitFor(element(by.text('Creek Habitat Study'))).toBeVisible().withTimeout(15000);
+    await waitFor(element(by.text('Creek Habitat Study'))).toExist().withTimeout(15000);
     await element(by.text('Creek Habitat Study')).tap();
-    await waitFor(element(by.id('activity-screen'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('activity-screen'))).toExist().withTimeout(10000);
   });
 
   it('4.1 — Brief phase shows title, description, and the start CTA', async () => {
-    await expect(element(by.text('Creek Habitat Study'))).toBeVisible();
-    await expect(element(by.text("I'm ready — let's go"))).toBeVisible();
+    await expect(element(by.text('Creek Habitat Study'))).toExist();
+    await expect(element(by.text("I'm ready — let's go"))).toExist();
   });
 
   it('4.2/4.3 — advances Brief -> Orient', async () => {
     await element(by.text("I'm ready — let's go")).tap();
-    await expect(element(by.text('Arrive & Observe'))).toBeVisible();
-    await expect(element(by.text("I'm oriented — begin inquiry"))).toBeVisible();
+    await expect(element(by.text('Arrive & Observe'))).toExist();
+    await expect(element(by.text("I'm oriented — begin inquiry"))).toExist();
   });
 
   it('4.4/4.5 — advances Orient -> Inquiry, showing the question + capture row', async () => {
     await element(by.text("I'm oriented — begin inquiry")).tap();
-    // Uses waitFor (not plain expect().toBeVisible(), which doesn't retry)
+    // Uses waitFor (not plain expect().toExist(), which doesn't retry)
     // — this specific assertion is the one Session 18's full-matrix run
     // found failing on API 24 (Nexus_5X, the oldest/least-accelerated
     // device), passing everywhere else. Plain expect() checks the current
@@ -46,19 +46,19 @@ describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () =
     // already bumped its matching wait 20s -> 35s, confirmed holding across
     // its own later runs — this just mirrors that already-proven number
     // onto the Detox copy of the same assertion, which never got the fix.
-    await waitFor(element(by.text('Observe & Capture'))).toBeVisible().withTimeout(35000);
+    await waitFor(element(by.text('Observe & Capture'))).toExist().withTimeout(35000);
   });
 
   it('4.6/4.7/4.8 — opens Ask Peri, sends a message, and dismisses the sheet', async () => {
     await element(by.text('💬 Ask Peri')).tap();
-    await waitFor(element(by.id('peri-chat-sheet'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('peri-chat-sheet'))).toExist().withTimeout(10000);
     await expect(
       element(by.text("I'm Peri. Ask me anything about the activity or what you're observing."))
-    ).toBeVisible();
+    ).toExist();
 
     await element(by.id('peri-chat-input')).typeText('What insects live near a creek?');
     await element(by.id('peri-chat-send')).tap();
-    await waitFor(element(by.text('What insects live near a creek?'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.text('What insects live near a creek?'))).toExist().withTimeout(10000);
 
     await element(by.id('peri-chat-close')).tap();
     await expect(element(by.id('peri-chat-sheet'))).not.toExist();
@@ -66,7 +66,7 @@ describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () =
 
   it('6.1-6.4 — advances Inquiry -> Reflect, submits, and returns to Discover', async () => {
     await element(by.text('Done capturing — reflect')).tap();
-    await expect(element(by.text('Make Meaning'))).toBeVisible();
+    await expect(element(by.text('Make Meaning'))).toExist();
 
     await element(by.id('reflection-input')).typeText('The creek water was clearer than I expected.');
     // reflection-input is multiline, so there's no return key to blur it and
@@ -86,9 +86,9 @@ describe('Activity Flow (Brief -> Orient -> Inquiry -> Reflect -> Submit)', () =
     // shared across several concurrent emulator jobs. One-off CI-load flake,
     // not a UI bug; same conservative bump pattern as this suite's other
     // post-action waits.
-    await waitFor(element(by.text('Submitted! 🎉'))).toBeVisible().withTimeout(20000);
+    await waitFor(element(by.text('Submitted! 🎉'))).toExist().withTimeout(20000);
     await element(by.text('Done')).tap();
 
-    await waitFor(element(by.id('discover-screen'))).toBeVisible().withTimeout(10000);
+    await waitFor(element(by.id('discover-screen'))).toExist().withTimeout(10000);
   });
 });

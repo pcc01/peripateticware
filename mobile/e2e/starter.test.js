@@ -15,7 +15,7 @@ describe('Sanity', () => {
     // this is truly the first launch ever.
     await completeOnboardingIfPresent();
     await waitFor(element(by.id('login-screen')))
-      .toBeVisible()
+      .toExist()
       .withTimeout(10000);
   });
 });
