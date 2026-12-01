@@ -98,16 +98,25 @@ jobs:
 
           - api-level: 35
             android-version: '15 VanillaIceCream'
-            # google_apis (used here until now) ships a STUB Google Play
-            # Services with no real FusedLocationProviderClient resolution
-            # behind it — expo-location's Android module calls
-            # LocationServices.getFusedLocationProviderClient() unconditionally
-            # (no LocationManager/GPS-provider fallback exists in its source),
-            # so watchPositionAsync() never delivered a callback for
-            # geofence.test.js's device.setLocation() mock on any API level,
-            # even though the test itself (and its own setup comment) assumed
-            # it would. google_apis_playstore ships the real Play Services APK.
-            target: google_apis_playstore
+            # REVERTED to google_apis (was google_apis_playstore) — that
+            # switch's own diagnosis was wrong. The real root cause (found via
+            # `adb shell dumpsys location` on a local google_apis API 35 AVD):
+            # Detox's device.setLocation() is just `adb emu geo fix`, which
+            # never propagates to the OS's own location providers on this
+            # system image — confirmed independently of any app code, with
+            # `last location` staying null even when issuing that console
+            # command directly. google_apis's FusedLocationProviderClient
+            # itself is real and fully working (confirmed: genuine GMS
+            # internal rate-limiting logged — "FusedLocation: location
+            # delivery to .../blocked - too fast" — which a stub
+            # implementation couldn't produce), not stubbed as previously
+            # believed. geofence.test.js now drives location via the proper
+            # `adb shell cmd location providers set-test-provider-location`
+            # API instead of device.setLocation(), which requires `adb root`
+            # — only available on google_apis, NOT google_apis_playstore
+            # (production-signed, non-rootable). See geofence.test.js's own
+            # header comment for the full chain of evidence.
+            target: google_apis
             arch: x86_64
             # avdmanager's built-in device list uses id-style names for Pixel
             # devices ("pixel_6"), not the display name ("Pixel 6") — unlike
@@ -124,9 +133,10 @@ jobs:
 
           - api-level: 33
             android-version: '13 Tiramisu'
-            # See the API 35 leg's comment above re: google_apis_playstore —
-            # needed for real FusedLocationProviderClient / geofence support.
-            target: google_apis_playstore
+            # REVERTED to google_apis — see the API 35 leg's comment above
+            # for the full reasoning (adb root needed for geofence.test.js's
+            # location-injection fix; only available on non-playstore images).
+            target: google_apis
             arch: x86_64
             # avdmanager's built-in device list uses id-style names for Pixel
             # devices ("pixel_6"), not the display name ("Pixel 6") — unlike
@@ -143,9 +153,10 @@ jobs:
 
           - api-level: 30
             android-version: '11 R'
-            # See the API 35 leg's comment above re: google_apis_playstore —
-            # needed for real FusedLocationProviderClient / geofence support.
-            target: google_apis_playstore
+            # REVERTED to google_apis — see the API 35 leg's comment above
+            # for the full reasoning (adb root needed for geofence.test.js's
+            # location-injection fix; only available on non-playstore images).
+            target: google_apis
             arch: x86_64
             # Same id-style-name fix as the pixel_6 entries above.
             profile: pixel_4
@@ -154,10 +165,10 @@ jobs:
 
           - api-level: 24
             android-version: '7.0 Nougat'
-            # google_apis/_playstore x86_64 not available for API 24, and
-            # `default` has no Play Services at all -- geofence.test.js is
-            # expected to keep failing on just this one legacy leg even after
-            # the google_apis_playstore fix above (see that comment), since
+            # google_apis x86_64 not available for API 24, and `default` has
+            # no Play Services at all -- geofence.test.js is expected to keep
+            # failing on just this one legacy leg even after the location-
+            # injection fix above (see the API 35 leg's comment), since
             # expo-location's Android module has no non-Fused fallback.
             target: default
             arch: x86

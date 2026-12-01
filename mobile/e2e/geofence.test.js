@@ -1,3 +1,5 @@
+const path = require('path');
+const { execFileSync } = require('child_process');
 const { loginAsStudent } = require('./helpers');
 
 // Covers MANUAL_TESTING_GUIDE.md section 10 "Geofence (Location-Based
@@ -6,32 +8,84 @@ const { loginAsStudent } = require('./helpers');
 // location_longitude=-122.2727, location_radius_meters=500 (hardcoded
 // default in the seed INSERT).
 //
-// FIRST USE of device.setLocation() in this codebase's Detox suite — no
-// existing location-mocking pattern was found (grepped for `setLocation`,
-// expo-location mocks, and a test-mode flag; none exist). Flagging two
-// caveats from Detox's own type docs for Paul to verify on-device before
-// trusting this in CI:
-//   1. On iOS, `device.setLocation()` depends on `fbsimctl`, which is
-//      deprecated/unbundled from modern Detox installs — it may need extra
-//      setup on the Mac runner (see docs/mobile/MOBILE_TEST_RUNBOOK.md) or
-//      may simply fail there until that's sorted out.
-//   2. On Android it should work out of the box on the emulator, but the
-//      `permissions: { location: 'always' }` launch option must actually
-//      grant the runtime permission for src/hooks/useGeofence.ts's
-//      `Location.requestForegroundPermissionsAsync()` call to succeed — if
-//      it silently stays unset, the watcher never starts and both tests
-//      below will time out waiting for `geofence-toast`.
+// ROOT-CAUSED (real device investigation, not guessed): Detox's own
+// device.setLocation() on Android is just `adb emu geo fix <lon> <lat>`
+// (see node_modules/detox/src/devices/common/drivers/android/exec/ADB.js).
+// On this system image (Pixel_6_API_35, "sdk_gphone64_x86_64") that
+// console command is simply broken — confirmed via `adb shell dumpsys
+// location` that the gps provider's "last location" stays null even when
+// `geo fix` is issued directly, completely outside any app or test
+// framework, with zero location clients ever registering at all. The
+// *proper*, modern Android testing API — `adb shell cmd location
+// providers add-test-provider/set-test-provider-location` — works
+// correctly on the same emulator and populates not just the gps provider
+// but the fused provider FusedLocationProviderClient actually reads from
+// (confirmed via the same dumpsys output showing a real, non-null fused
+// location immediately after). That shell command needs root
+// (`MOCK_LOCATION not allowed` otherwise, even with the app's own
+// android:mock_location appop granted — the *shell* identity needs it,
+// which plain `appops set` by package name doesn't reach; `adb root`
+// does), which is why Android below drives location directly through adb
+// rather than through device.setLocation() at all. iOS keeps using
+// device.setLocation() — its own setLocation path isn't affected by any
+// of this and was already confirmed working earlier in this suite's
+// history (see git blame / useGeofence.ts's own comments on the iOS-side
+// fix).
+//
+// Flagging two caveats verified on-device:
+//   1. On iOS, `device.setLocation()` works as Detox documents it.
+//   2. On Android, the `permissions: { location: 'always' }` launch option
+//      must actually grant the runtime permission for
+//      src/hooks/useGeofence.ts's `Location.requestForegroundPermissionsAsync()`
+//      call to succeed — if it silently stays unset, the watcher never
+//      starts and both tests below will time out waiting for
+//      `geofence-toast`.
+
+function resolveAdbPath() {
+  const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  if (!sdkRoot) return 'adb'; // fall back to PATH
+  return path.join(sdkRoot, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
+}
+const ADB_PATH = resolveAdbPath();
+
+function adb(...args) {
+  return execFileSync(ADB_PATH, args, { encoding: 'utf8' });
+}
+
+// One-time per test run: root the adbd connection (needed for the shell
+// identity itself to pass LocationManagerService's MOCK_LOCATION appop
+// check) and register+enable a "gps" test provider. add-test-provider
+// throwing on a second call (provider already exists — e.g. a prior run
+// against the same still-booted emulator) is expected and harmless, not
+// swallowing a real failure: set-test-provider-enabled right after it
+// would itself throw loudly if the provider genuinely never got added.
+function setupAndroidTestLocationProvider() {
+  adb('root');
+  try { adb('shell', 'cmd', 'location', 'providers', 'add-test-provider', 'gps'); } catch { /* already exists */ }
+  adb('shell', 'cmd', 'location', 'providers', 'set-test-provider-enabled', 'gps', 'true');
+}
+
+async function setLocationReliable(lat, lon) {
+  if (device.getPlatform() === 'ios') {
+    await device.setLocation(lat, lon);
+    return;
+  }
+  adb('shell', 'cmd', 'location', 'providers', 'set-test-provider-location', 'gps', '--location', `${lat},${lon}`);
+}
+
 describe('Geofence (Location-Based Guard)', () => {
   const INSIDE = { latitude: 37.8716, longitude: -122.2727 };  // Creek Habitat Study center
   const OUTSIDE = { latitude: 37.95, longitude: -122.35 };     // ~10+ km away, outside the 500m radius
 
   beforeAll(async () => {
+    if (device.getPlatform() === 'android') setupAndroidTestLocationProvider();
+
     await device.launchApp({
       delete: true,
       newInstance: true,
       permissions: { location: 'always' },
     });
-    await device.setLocation(INSIDE.latitude, INSIDE.longitude);
+    await setLocationReliable(INSIDE.latitude, INSIDE.longitude);
 
     await loginAsStudent();
     await waitFor(element(by.text('Creek Habitat Study'))).toExist().withTimeout(15000);
@@ -64,27 +118,35 @@ describe('Geofence (Location-Based Guard)', () => {
   });
 
   it('10.1 — no warning while inside the activity radius', async () => {
-    await device.setLocation(INSIDE.latitude, INSIDE.longitude);
+    await setLocationReliable(INSIDE.latitude, INSIDE.longitude);
     await expect(element(by.id('geofence-toast'))).not.toExist();
   });
 
   it('10.2/10.3 — shows a non-blocking toast when the student leaves the radius', async () => {
-    await device.setLocation(OUTSIDE.latitude, OUTSIDE.longitude);
-    // 20000ms -> 45000ms. maestro/flows/geofence/10-geofence.yaml's own
-    // matching step already independently landed on the identical
-    // diagnosis and already bumped its own wait 20s -> 35s for API 24/iOS
-    // 18 (its comment: Location.watchPositionAsync's callback latency
-    // "depends on the emulator's location-provider implementation" after a
-    // device.setLocation() "geo fix" console command — watchPositionAsync
-    // subscribes through FusedLocationProviderClient, see
-    // useGeofence.ts/LocationModule.kt, and that emulator-mock path is a
-    // known-laggy one). That fix held on Maestro's API 33/35 runs; this
-    // was the same test never getting the same treatment on the Detox
-    // side, and 45s here is a bit more generous than Maestro's 35s to
-    // cover this suite's own independently-observed CI-load slowness.
-    // useGeofence.ts also now logs (__DEV__) on permission status and
-    // every boundary crossing, so a future failure's device log can show
-    // directly whether an update arrived at all within the window.
+    // CONFIRMED (adb logcat) — Android only: GMS's FusedLocationProviderClient
+    // rate-limits mock-location delivery to a given client independent of our
+    // own requested 3s interval (useGeofence.ts's ACCURACY_BALANCED default).
+    // Without this wait, logcat showed `FusedLocation: location delivery to
+    // .../com.peripateticware.app/... blocked - too fast` even ~12s after
+    // 10.1's setLocationReliable() call, and the toast never appeared; a 30s
+    // gap reliably clears that window (verified: both tests pass with it, the
+    // same run fails 10.2/10.3 without it). Not needed on iOS — its
+    // device.setLocation() path isn't GMS-mediated and isn't subject to this.
+    if (device.getPlatform() === 'android') {
+      await new Promise((resolve) => setTimeout(resolve, 30000));
+    }
+    await setLocationReliable(OUTSIDE.latitude, OUTSIDE.longitude);
+    // 20000ms -> 45000ms, kept even after the setLocationReliable() fix
+    // above (see this file's header comment for the real root cause) —
+    // maestro/flows/geofence/10-geofence.yaml's own matching step bumped
+    // its wait 20s -> 35s for API 24/iOS 18 independently, and 45s here is
+    // a bit more generous than that to cover this suite's own
+    // independently-observed CI-load slowness; genuine delivery latency
+    // after a location change is still real even once delivery itself is
+    // no longer broken. useGeofence.ts also logs (__DEV__) on permission
+    // status and every boundary crossing, so a future failure's device
+    // log can show directly whether an update arrived at all within the
+    // window.
     await waitFor(element(by.id('geofence-toast'))).toExist().withTimeout(45000);
 
     // 10.3: non-blocking — the student can still proceed with the activity.
