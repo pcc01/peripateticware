@@ -96,22 +96,27 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     await expect(element(by.id('activity-screen'))).toExist();
   });
 
-  // SKIPPED (confirmed root cause, not flaky): iOS Simulator has no real
-  // camera hardware, so expo-camera's CameraView never gets a working
-  // AVCaptureDevice and onCameraReady never fires — the UI is stuck forever
-  // on the "Starting camera…" placeholder (testID camera-loading, see
-  // InAppCamera.tsx), confirmed both by direct on-screen observation (black
-  // preview, "Starting camera…" never clears) and by this test consistently
-  // timing out at "TOEXIST WITH MATCHER(id == "camera-shutter") TIMEOUT(15s)".
-  // Verified this is a Simulator limitation, not a Mac/driver/app issue: a
-  // plain getUserMedia() page opened directly in Safari on the same Mac gets
-  // a live feed from its real camera without trouble. GitHub Actions' hosted
-  // macOS runners boot the exact same `xcrun simctl` Simulator technology
-  // (see .github/workflows/mobile-e2e.yml's iOS job) — no real device
-  // anywhere in that pipeline — so this isn't CI-environment-specific; it
-  // can never pass via Detox/Simulator on any host. Needs a real-device
-  // Detox lane (not set up in this repo) to actually exercise camera capture.
-  it.skip('12.3 — photo capture: in-app camera shutter, sheet closes back to the activity', async () => {
+  // SKIPPED ON iOS ONLY (confirmed root cause, not flaky): iOS Simulator
+  // has no real camera hardware, so expo-camera's CameraView never gets a
+  // working AVCaptureDevice and onCameraReady never fires — the UI is
+  // stuck forever on the "Starting camera…" placeholder (testID
+  // camera-loading, see InAppCamera.tsx), confirmed both by direct
+  // on-screen observation (black preview, "Starting camera…" never
+  // clears) and by this test consistently timing out at "TOEXIST WITH
+  // MATCHER(id == "camera-shutter") TIMEOUT(15s)". Verified this is a
+  // Simulator limitation, not a Mac/driver/app issue: a plain
+  // getUserMedia() page opened directly in Safari on the same Mac gets a
+  // live feed from its real camera without trouble. GitHub Actions'
+  // hosted macOS runners boot the exact same `xcrun simctl` Simulator
+  // technology (see .github/workflows/mobile-e2e.yml's iOS job) — no real
+  // device anywhere in that pipeline — so this isn't CI-environment-
+  // specific; it can never pass via Detox/Simulator on any host. Needs a
+  // real-device Detox lane (not set up in this repo) to actually exercise
+  // camera capture on iOS. Android emulators generally DO provide a
+  // working simulated camera, unlike iOS Simulator, so this is
+  // conditional on platform, not an unconditional it.skip() — an earlier
+  // version of this fix skipped both platforms by mistake.
+  (device.getPlatform() === 'ios' ? it.skip : it)('12.3 — photo capture: in-app camera shutter, sheet closes back to the activity', async () => {
     await device.launchApp({
       delete: true,
       newInstance: true,
@@ -150,10 +155,11 @@ describe('In-app capture (CaptureSheet / InAppCamera)', () => {
     await expect(element(by.id('activity-screen'))).toExist();
   });
 
-  // SKIPPED — same confirmed cause as 12.3 above (no real camera hardware in
-  // iOS Simulator, verified not CI- or Mac-specific). Video capture opens
-  // the same InAppCamera gated on the same onCameraReady that never fires.
-  it.skip('12.4 — video capture: in-app camera record, stop, sheet closes back to the activity', async () => {
+  // SKIPPED ON iOS ONLY — same confirmed cause as 12.3 above (no real
+  // camera hardware in iOS Simulator, verified not CI- or Mac-specific).
+  // Video capture opens the same InAppCamera gated on the same
+  // onCameraReady that never fires on iOS. Android: see 12.3's comment.
+  (device.getPlatform() === 'ios' ? it.skip : it)('12.4 — video capture: in-app camera record, stop, sheet closes back to the activity', async () => {
     await device.launchApp({
       delete: true,
       newInstance: true,
