@@ -59,10 +59,32 @@ function adb(...args) {
 // against the same still-booted emulator) is expected and harmless, not
 // swallowing a real failure: set-test-provider-enabled right after it
 // would itself throw loudly if the provider genuinely never got added.
-function setupAndroidTestLocationProvider() {
+//
+// RACE (found via a real CI failure — passed locally every time, failed
+// every time in CI): `adb root` restarts adbd in the background and
+// returns before that restart actually completes. Locally, the natural
+// gap between separate interactive commands was enough to mask this; in
+// CI's tight synchronous script, the very next shell command landed on
+// the daemon mid-restart and still hit the pre-root session, producing
+// the exact same `MOCK_LOCATION not allowed` SecurityException as having
+// never rooted at all. `adb wait-for-device` only confirms the transport
+// is back, not that the daemon's permission state has fully settled, so
+// this retries with a short backoff instead of trusting a single attempt.
+async function setupAndroidTestLocationProvider() {
   adb('root');
-  try { adb('shell', 'cmd', 'location', 'providers', 'add-test-provider', 'gps'); } catch { /* already exists */ }
-  adb('shell', 'cmd', 'location', 'providers', 'set-test-provider-enabled', 'gps', 'true');
+  adb('wait-for-device');
+  let lastErr;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      try { adb('shell', 'cmd', 'location', 'providers', 'add-test-provider', 'gps'); } catch { /* already exists, or will surface below */ }
+      adb('shell', 'cmd', 'location', 'providers', 'set-test-provider-enabled', 'gps', 'true');
+      return;
+    } catch (e) {
+      lastErr = e;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  throw lastErr;
 }
 
 async function setLocationReliable(lat, lon) {
@@ -78,7 +100,7 @@ describe('Geofence (Location-Based Guard)', () => {
   const OUTSIDE = { latitude: 37.95, longitude: -122.35 };     // ~10+ km away, outside the 500m radius
 
   beforeAll(async () => {
-    if (device.getPlatform() === 'android') setupAndroidTestLocationProvider();
+    if (device.getPlatform() === 'android') await setupAndroidTestLocationProvider();
 
     await device.launchApp({
       delete: true,
