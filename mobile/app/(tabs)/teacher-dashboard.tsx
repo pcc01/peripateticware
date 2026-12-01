@@ -42,6 +42,7 @@ import { useAuth } from '@/src/stores/AuthContext';
 import { fetchTeacherDashboard, TeacherDashboard } from '@/src/api/teacher';
 import { fetchPendingProposals } from '@/src/api/proposalReview';
 import { fetchTeacherConversations } from '@/src/api/teacherMessages';
+import TrialExpiryBanner from '@/src/components/TrialExpiryBanner';
 
 const STATUS_COLOR_KEY: Record<string, 'accent' | 'textMuted' | 'warn'> = {
   published: 'accent',
@@ -129,6 +130,8 @@ export default function TeacherDashboardScreen() {
           contentContainerStyle={{ padding: 16, gap: 16 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} />}
         >
+          <TrialExpiryBanner theme={theme} />
+
           <View style={styles.statsRow}>
             {[
               { key: 'students', label: t('teacherDashboard.stats.students', 'Students'), value: data.total_students, emoji: '🧑‍🎓' },

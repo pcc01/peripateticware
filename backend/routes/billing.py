@@ -101,6 +101,17 @@ async def billing_status(
             f"{settings.FRONTEND_URL}/billing/manage"
             if row["paddle_customer_id"] else None
         ),
+        # Always non-null, unlike manage_url above — the one place to send
+        # a caller that doesn't have a Paddle customer yet (trial never
+        # converted). Mirrors frontend/src/components/TrialExpiryBanner.tsx's
+        # own PLAN_URL mapping so mobile (which has no in-app Paddle
+        # checkout — see that component's header comment on why) doesn't
+        # have to duplicate this role→page logic client-side.
+        "plans_url": (
+            f"{settings.FRONTEND_URL}/homeschool/settings" if (current_user.role or "").upper() == "HOMESCHOOL"
+            else f"{settings.FRONTEND_URL}/teacher/settings" if (current_user.role or "").upper() == "TEACHER"
+            else f"{settings.FRONTEND_URL}/#pricing"
+        ),
     }
 
 
