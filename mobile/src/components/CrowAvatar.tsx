@@ -50,11 +50,10 @@ function isDarkBackground(hexColor: string): boolean {
 }
 
 export default function CrowAvatar({ theme, size = 44 }: CrowAvatarProps) {
-  // 0.82 -> 0.72: 0.82 left only ~4px of margin (at 3x density) between
-  // the tail tip/compass and the circle's edge — mathematically inside,
-  // but visually read as touching or clipped. 0.72 gives clear, visible
-  // breathing room on every side instead of a razor-thin margin.
-  const imageWidth = size * 0.72;
+  // 0.82 -> 0.72 -> 0.58: each step left more margin than the last check
+  // suggested was needed, but the tail tip still read as touching the
+  // circle. 0.58 gives a clearly visible gap on every side.
+  const imageWidth = size * 0.58;
   const imageHeight = imageWidth / BIRD_ASPECT_RATIO;
   const source = isDarkBackground(theme.accentMuted)
     ? require('../../assets/images/peri-bird-light.png')
