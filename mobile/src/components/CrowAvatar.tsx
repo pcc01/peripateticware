@@ -46,9 +46,11 @@ function isDarkBackground(hexColor: string): boolean {
 }
 
 export default function CrowAvatar({ theme, size = 44 }: CrowAvatarProps) {
-  // 0.82: matches the previous hand-drawn silhouette's fill of its circle
-  // (it ran nearly edge-to-edge, not centered with heavy padding).
-  const imageWidth = size * 0.82;
+  // 0.82 -> 0.72: 0.82 left only ~4px of margin (at 3x density) between
+  // the tail tip/compass and the circle's edge — mathematically inside,
+  // but visually read as touching or clipped. 0.72 gives clear, visible
+  // breathing room on every side instead of a razor-thin margin.
+  const imageWidth = size * 0.72;
   const imageHeight = imageWidth / BIRD_ASPECT_RATIO;
   const source = isDarkBackground(theme.accentMuted)
     ? require('../../assets/images/peri-bird-light.png')
