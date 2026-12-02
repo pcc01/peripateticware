@@ -40,6 +40,24 @@ const { loginAsStudent } = require('./helpers');
 //      call to succeed — if it silently stays unset, the watcher never
 //      starts and both tests below will time out waiting for
 //      `geofence-toast`.
+//
+// KNOWN LIMITATION — API 30 (Android 11): confirmed on-device that `cmd
+// location providers ...` doesn't exist at all on this API level (`cmd
+// location` only offers help/set-location-enabled/send-extra-command; the
+// `providers` subcommand group was added in a later AOSP version). The
+// legacy `adb emu geo fix` path is also confirmed broken here (same
+// propagation failure as API 35, independent of this file's own fix). No
+// working adb-level location-mocking mechanism was found for this API
+// level — expected to keep failing here, same as API 24's already-accepted
+// no-Play-Services limitation (see mobile-e2e.yml's API 24 leg comment).
+//
+// API-LEVEL DIFFERENCE for the fix above — confirmed on-device: on API 35,
+// AppOpsManager's MOCK_LOCATION check auto-passes for uid 0 (root) once
+// `adb root` succeeds. On API 33 (Android 13), root is NOT special-cased —
+// the identical SecurityException fires even as root — the fix there is
+// explicitly granting the appop to the "root" identity (not "android" or
+// "shell", both tried first and still threw); see
+// setupAndroidTestLocationProvider()'s own comment below.
 
 function resolveAdbPath() {
   const sdkRoot = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
@@ -75,6 +93,16 @@ async function setupAndroidTestLocationProvider() {
   console.log(`[geofence setup] adb root: ${rootOutput.trim()}`);
   adb('wait-for-device');
   console.log(`[geofence setup] adb shell id: ${adb('shell', 'id').trim()}`);
+  // API-level-dependent: on API 35 (confirmed on-device), AppOpsManager's
+  // MOCK_LOCATION check auto-passes for uid 0 (root) — this call is
+  // provably unnecessary there. On API 33 (confirmed on-device, Android
+  // 13's LocationManagerService.addTestProvider), root is NOT special-cased
+  // and the same SecurityException fires even as root — confirmed the
+  // *only* fix is granting the appop explicitly, and specifically to the
+  // "root" identity, not "android" or "shell" (both tried first and still
+  // threw the identical exception; "root" was the one that actually
+  // worked). Harmless no-op on API levels where it isn't needed.
+  try { adb('shell', 'appops', 'set', 'root', 'android:mock_location', 'allow'); } catch (e) { console.log(`[geofence setup] appops set root mock_location (best-effort): ${e.stderr || e.stdout || e.message}`); }
   let lastErr;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
