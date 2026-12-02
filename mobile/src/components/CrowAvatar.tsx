@@ -1,11 +1,15 @@
 // ─────────────────────────────────────────────────────────────────
 // CrowAvatar — Peri's guide character.
-//   Bold perched corvid silhouette (formerly the "m712" age-band
-//   variant — that system was removed; this was the default look
-//   most users saw, so it's now the only look).
+//   Real app-icon artwork (assets/images/icon.png), cropped to just the
+//   head/body/compass (legs + ground line dropped — too fine-detailed to
+//   read at this component's small sizes, and a full standing pose reads
+//   oddly as a head-and-shoulders chat avatar) and keyed to a transparent
+//   background. Colors are the logo's own fixed indigo illustration,
+//   unchanged across themes — only the circle behind it is themed, same
+//   as the hand-drawn silhouette this replaced.
 // ─────────────────────────────────────────────────────────────────
 import React from 'react';
-import Svg, { Circle, Path, Line } from 'react-native-svg';
+import { View, Image, StyleSheet } from 'react-native';
 import type { Theme } from '@/src/theme/tokens';
 
 interface CrowAvatarProps {
@@ -13,29 +17,33 @@ interface CrowAvatarProps {
   size?: number;
 }
 
+// peri-bird.png's native aspect ratio (396x240) — the source crop is wider
+// than tall (side-profile bird + trailing wedge tail), so sizing by height
+// and deriving width keeps it undistorted at any avatar size.
+const BIRD_ASPECT_RATIO = 396 / 240;
+
 export default function CrowAvatar({ theme, size = 44 }: CrowAvatarProps) {
-  const accent = theme.accent;
-  const bg = theme.accentMuted;
+  // 0.82: matches the previous hand-drawn silhouette's fill of its circle
+  // (it ran nearly edge-to-edge, not centered with heavy padding).
+  const imageHeight = size * 0.82;
+  const imageWidth = imageHeight * BIRD_ASPECT_RATIO;
 
   return (
-    <Svg width={size} height={size} viewBox="0 0 44 44">
-      <Circle cx="22" cy="22" r="20" fill={bg} />
-      {/* Perched corvid silhouette — side profile, wedge tail */}
-      <Path
-        d="M13,15 C13,10 17,8 21,9 C25,10 27,13 28,17 C29,21 30,24 33,29 C35,32 37,33 39,35 C35,35 32,33 30,32 C31,34 30,36 28,35 C26,34 25,32 24,31 C22,33 19,33 17,31 C15,29 15,25 16,22 C14,21 12,20 11,18 C12,16 12,16 13,15Z"
-        fill={accent}
+    <View
+      style={[
+        styles.circle,
+        { width: size, height: size, borderRadius: size / 2, backgroundColor: theme.accentMuted },
+      ]}
+    >
+      <Image
+        source={require('../../assets/images/peri-bird.png')}
+        style={{ width: imageWidth, height: imageHeight }}
+        resizeMode="contain"
       />
-      {/* Long dagger beak */}
-      <Path d="M13,15 L5,16 L13,18Z" fill={accent} />
-      <Path d="M13,18 L7,19 L13,19.5Z" fill={accent} />
-      {/* Eye — sclera ring, dark pupil, catchlight */}
-      <Circle cx="17" cy="14" r="1.9" fill={bg} />
-      <Circle cx="17.3" cy="14.2" r="1.1" fill="#111" />
-      <Circle cx="17.7" cy="13.7" r="0.35" fill={bg} />
-      {/* Perch + feet */}
-      <Line x1="12" y1="35" x2="34" y2="35" stroke={accent} strokeWidth="1.4" strokeLinecap="round" opacity={0.4} />
-      <Path d="M19,32 L17,35 M19,32 L19,35 M19,32 L21,35" stroke={accent} strokeWidth="1.2" strokeLinecap="round" fill="none" />
-      <Path d="M25,32 L23,35 M25,32 L25,35 M25,32 L27,35" stroke={accent} strokeWidth="1.2" strokeLinecap="round" fill="none" />
-    </Svg>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  circle: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+});
