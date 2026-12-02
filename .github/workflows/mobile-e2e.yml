@@ -367,7 +367,22 @@ jobs:
           # just hung. This tunnels the device's localhost:8000 to the
           # runner's localhost:8000 over ADB instead (works regardless of
           # network backend), matching EXPO_PUBLIC_API_URL above.
-          script: mkdir -p artifacts && adb reverse tcp:8000 tcp:8000 && (nohup adb logcat > artifacts/logcat.txt 2>&1 &) && detox test -c ${{ matrix.detox-config }} --headless --record-videos failing --take-screenshots failing --loglevel verbose
+          #
+          # `adb root` BEFORE the reverse tunnel, not after: geofence.test.js
+          # also calls `adb root` itself (needed for the shell identity to
+          # pass LocationManagerService's MOCK_LOCATION appop check — see
+          # its own comments), but doing that from *inside* a running Detox
+          # session restarts adbd, which silently tears down any existing
+          # `adb reverse` port-forward along with it. A real CI run showed
+          # exactly that: geofence.test.js's own location-provider setup
+          # succeeded, but loginAsStudent() then timed out waiting for
+          # discover-screen for the rest of the suite — the backend tunnel
+          # was gone. Rooting here first means adbd is already root by the
+          # time the tunnel is set up and detox test starts, so
+          # geofence.test.js's own `adb root` call later is a stable no-op
+          # (already-root is a no-op, not a restart) instead of a mid-session
+          # daemon bounce.
+          script: mkdir -p artifacts && adb root && adb wait-for-device && adb reverse tcp:8000 tcp:8000 && (nohup adb logcat > artifacts/logcat.txt 2>&1 &) && detox test -c ${{ matrix.detox-config }} --headless --record-videos failing --take-screenshots failing --loglevel verbose
         env:
           TEST_STUDENT_EMAIL: ${{ secrets.TEST_STUDENT_EMAIL }}
           TEST_STUDENT_PASSWORD: ${{ secrets.TEST_STUDENT_PASSWORD }}
