@@ -71,16 +71,19 @@ function adb(...args) {
 // is back, not that the daemon's permission state has fully settled, so
 // this retries with a short backoff instead of trusting a single attempt.
 async function setupAndroidTestLocationProvider() {
-  adb('root');
+  const rootOutput = adb('root');
+  console.log(`[geofence setup] adb root: ${rootOutput.trim()}`);
   adb('wait-for-device');
+  console.log(`[geofence setup] adb shell id: ${adb('shell', 'id').trim()}`);
   let lastErr;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      try { adb('shell', 'cmd', 'location', 'providers', 'add-test-provider', 'gps'); } catch { /* already exists, or will surface below */ }
+      try { adb('shell', 'cmd', 'location', 'providers', 'add-test-provider', 'gps'); } catch (e) { console.log(`[geofence setup] add-test-provider attempt ${attempt} (expected if already exists): ${e.message}`); }
       adb('shell', 'cmd', 'location', 'providers', 'set-test-provider-enabled', 'gps', 'true');
       return;
     } catch (e) {
       lastErr = e;
+      console.log(`[geofence setup] set-test-provider-enabled attempt ${attempt} failed: ${e.message}`);
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
