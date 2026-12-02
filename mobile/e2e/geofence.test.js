@@ -181,12 +181,17 @@ describe('Geofence (Location-Based Guard)', () => {
     // own requested 3s interval (useGeofence.ts's ACCURACY_BALANCED default).
     // Without this wait, logcat showed `FusedLocation: location delivery to
     // .../com.peripateticware.app/... blocked - too fast` even ~12s after
-    // 10.1's setLocationReliable() call, and the toast never appeared; a 30s
-    // gap reliably clears that window (verified: both tests pass with it, the
-    // same run fails 10.2/10.3 without it). Not needed on iOS — its
-    // device.setLocation() path isn't GMS-mediated and isn't subject to this.
+    // 10.1's setLocationReliable() call, and the toast never appeared.
+    // 30s -> 60s: a real CI run (API 33, uncontended queue, everything else
+    // in the suite passing — 33/35) still hit this exact "toast never
+    // appeared" timeout at 30s, meaning that API level's GMS throttle
+    // window is longer than API 35's (where 30s was independently verified
+    // sufficient, multiple consecutive local runs). 60s is a generous
+    // margin above either observed value rather than re-tuning per API
+    // level. Not needed on iOS — its device.setLocation() path isn't
+    // GMS-mediated and isn't subject to this.
     if (device.getPlatform() === 'android') {
-      await new Promise((resolve) => setTimeout(resolve, 30000));
+      await new Promise((resolve) => setTimeout(resolve, 60000));
     }
     await setLocationReliable(OUTSIDE.latitude, OUTSIDE.longitude);
     // 20000ms -> 45000ms, kept even after the setLocationReliable() fix
