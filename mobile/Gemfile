@@ -1,2 +1,12 @@
 source "https://rubygems.org"
 gem "cocoapods", "1.17.0"
+# Pinned: json 3.x dropped the `quirks_mode:` keyword that activesupport
+# 7.2.3.2 (pulled in transitively by cocoapods-core) still passes to
+# JSON.generate via its to_json compatibility shim. expo-modules-autolinking's
+# own sandbox.rb (node_modules/expo-modules-autolinking/scripts/ios/cocoapods/
+# sandbox.rb) calls .to_json during `pod install`, which hits this directly —
+# confirmed via the real stack trace (not the generic Psych/YAML
+# "quirks_mode" issue CocoaPods' own GitHub search suggests; this is a
+# completely different code path). json's own changelog confirms 2.x kept
+# quirks_mode as a no-op for compatibility; 3.0 removed it outright.
+gem "json", "~> 2.7"
