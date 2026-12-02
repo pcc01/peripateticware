@@ -78,12 +78,12 @@ async function setupAndroidTestLocationProvider() {
   let lastErr;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      try { adb('shell', 'cmd', 'location', 'providers', 'add-test-provider', 'gps'); } catch (e) { console.log(`[geofence setup] add-test-provider attempt ${attempt} (expected if already exists): ${e.message}`); }
+      try { adb('shell', 'cmd', 'location', 'providers', 'add-test-provider', 'gps'); } catch (e) { console.log(`[geofence setup] add-test-provider attempt ${attempt} (expected if already exists): ${e.stderr || e.stdout || e.message}`); }
       adb('shell', 'cmd', 'location', 'providers', 'set-test-provider-enabled', 'gps', 'true');
       return;
     } catch (e) {
       lastErr = e;
-      console.log(`[geofence setup] set-test-provider-enabled attempt ${attempt} failed: ${e.message}`);
+      console.log(`[geofence setup] set-test-provider-enabled attempt ${attempt} failed: ${e.stderr || e.stdout || e.message}`);
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
