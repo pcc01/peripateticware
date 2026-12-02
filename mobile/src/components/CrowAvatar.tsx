@@ -17,16 +17,21 @@ interface CrowAvatarProps {
   size?: number;
 }
 
-// peri-bird.png's native aspect ratio (396x240) — the source crop is wider
-// than tall (side-profile bird + trailing wedge tail), so sizing by height
-// and deriving width keeps it undistorted at any avatar size.
+// peri-bird.png's native aspect ratio (396x240) — wider than tall
+// (side-profile bird + trailing wedge tail). BUG this constant's own
+// comment used to get wrong: sizing by height and deriving width from a
+// >1 ratio makes the width the LARGER dimension, which then overflows the
+// circle's own diameter — under this View's overflow:hidden, that clips
+// the beak and tail tips instead of fitting the bird inside. Has to size
+// by whichever dimension the ratio makes larger (width, here) so neither
+// dimension ever exceeds the circle.
 const BIRD_ASPECT_RATIO = 396 / 240;
 
 export default function CrowAvatar({ theme, size = 44 }: CrowAvatarProps) {
   // 0.82: matches the previous hand-drawn silhouette's fill of its circle
   // (it ran nearly edge-to-edge, not centered with heavy padding).
-  const imageHeight = size * 0.82;
-  const imageWidth = imageHeight * BIRD_ASPECT_RATIO;
+  const imageWidth = size * 0.82;
+  const imageHeight = imageWidth / BIRD_ASPECT_RATIO;
 
   return (
     <View
