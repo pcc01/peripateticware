@@ -6,7 +6,12 @@
 //   oddly as a head-and-shoulders chat avatar) and keyed to a transparent
 //   background. Colors are the logo's own fixed indigo illustration,
 //   unchanged across themes — only the circle behind it is themed, same
-//   as the hand-drawn silhouette this replaced.
+//   as the hand-drawn silhouette this replaced. Exception: on a dark
+//   circle (checked by the circle's own color, not a hardcoded theme
+//   name — see isDarkBackground below), the dark-on-dark bird read too
+//   low-contrast, so a lightened variant (peri-bird-light.png, same
+//   illustration blended 42% toward white, generated from the same
+//   source) is used there instead.
 // ─────────────────────────────────────────────────────────────────
 import React from 'react';
 import { View, Image, StyleSheet } from 'react-native';
@@ -27,11 +32,27 @@ interface CrowAvatarProps {
 // dimension ever exceeds the circle.
 const BIRD_ASPECT_RATIO = 396 / 240;
 
+// Standard sRGB relative-luminance weights (ITU-R BT.601), 0 (black) to
+// 255 (white). Checking the circle's own background color rather than
+// theme name/key means this keeps working correctly if a theme's colors
+// change or a new dark theme is added, with no call site to update.
+function isDarkBackground(hexColor: string): boolean {
+  const hex = hexColor.replace('#', '');
+  const r = parseInt(hex.substring(0, 2), 16);
+  const g = parseInt(hex.substring(2, 4), 16);
+  const b = parseInt(hex.substring(4, 6), 16);
+  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
+  return luminance < 128;
+}
+
 export default function CrowAvatar({ theme, size = 44 }: CrowAvatarProps) {
   // 0.82: matches the previous hand-drawn silhouette's fill of its circle
   // (it ran nearly edge-to-edge, not centered with heavy padding).
   const imageWidth = size * 0.82;
   const imageHeight = imageWidth / BIRD_ASPECT_RATIO;
+  const source = isDarkBackground(theme.accentMuted)
+    ? require('../../assets/images/peri-bird-light.png')
+    : require('../../assets/images/peri-bird.png');
 
   return (
     <View
@@ -41,7 +62,7 @@ export default function CrowAvatar({ theme, size = 44 }: CrowAvatarProps) {
       ]}
     >
       <Image
-        source={require('../../assets/images/peri-bird.png')}
+        source={source}
         style={{ width: imageWidth, height: imageHeight }}
         resizeMode="contain"
       />
