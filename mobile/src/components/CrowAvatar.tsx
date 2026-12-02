@@ -4,12 +4,17 @@
 //   head/body/compass (legs + ground line dropped — too fine-detailed to
 //   read at this component's small sizes, and a full standing pose reads
 //   oddly as a head-and-shoulders chat avatar) and keyed to a transparent
-//   background. Colors are the logo's own fixed indigo illustration,
-//   unchanged across themes — only the circle behind it is themed, same
-//   as the hand-drawn silhouette this replaced. Exception: on a dark
-//   circle (checked by the circle's own color, not a hardcoded theme
-//   name — see isDarkBackground below), the dark-on-dark bird read too
-//   low-contrast, so a lightened variant (peri-bird-light.png, same
+//   background. The compass's own string is shortened from the source
+//   artwork (spliced out a slice of the two cords, pulling the compass up
+//   closer to the beak) — at the original string length the compass's own
+//   bottom edge ran past this crop's frame and was truncated; shortening
+//   the string was the actual fix, not just shrinking the whole image
+//   further inside its circle. Colors are the logo's own fixed indigo
+//   illustration, unchanged across themes — only the circle behind it is
+//   themed, same as the hand-drawn silhouette this replaced. Exception:
+//   on a dark circle (checked by the circle's own color, not a hardcoded
+//   theme name — see isDarkBackground below), the dark-on-dark bird read
+//   too low-contrast, so a lightened variant (peri-bird-light.png, same
 //   illustration blended 42% toward white, generated from the same
 //   source) is used there instead.
 // ─────────────────────────────────────────────────────────────────
@@ -22,15 +27,14 @@ interface CrowAvatarProps {
   size?: number;
 }
 
-// peri-bird.png's native aspect ratio (396x240) — wider than tall
-// (side-profile bird + trailing wedge tail). BUG this constant's own
-// comment used to get wrong: sizing by height and deriving width from a
-// >1 ratio makes the width the LARGER dimension, which then overflows the
-// circle's own diameter — under this View's overflow:hidden, that clips
-// the beak and tail tips instead of fitting the bird inside. Has to size
-// by whichever dimension the ratio makes larger (width, here) so neither
-// dimension ever exceeds the circle.
-const BIRD_ASPECT_RATIO = 396 / 240;
+// peri-bird.png's native aspect ratio (406x240) — wider than tall
+// (side-profile bird + trailing wedge tail). Sizing must be driven by
+// whichever dimension this ratio makes larger (width, since ratio > 1):
+// sizing by height and deriving a >1x width from it made width the
+// larger dimension, overflowing the circle's own diameter — under this
+// View's overflow:hidden, that clipped the beak and tail tips instead of
+// fitting the bird inside.
+const BIRD_ASPECT_RATIO = 406 / 240;
 
 // Standard sRGB relative-luminance weights (ITU-R BT.601), 0 (black) to
 // 255 (white). Checking the circle's own background color rather than
