@@ -93,7 +93,7 @@ outdoor learning,field trip,place-based,scavenger hunt,nature study,homeschool,f
 
 ### Age Rating
 - Made for Ages: **9+** *(recommended — the four-phase inquiry flow and reflective writing suit upper-elementary and up; nothing in the content requires a higher rating).*
-- Not submitted to the **Kids Category** — the app collects student work and location, includes an AI assistant, and depends on a school/guardian account, which the Kids Category's rules on data collection and external interaction don't accommodate. COPPA/FERPA compliance is handled through school authorization and guardian consent instead.
+- Not submitted to the **Kids Category** — the app collects student work and location, includes an AI assistant, and depends on a school/guardian account, which the Kids Category's rules on data collection and external interaction don't accommodate. COPPA/FERPA compliance is handled through school authorization and guardian consent instead, enforced server-side (not just a console declaration) — see `CHILD_SAFE_SDK_COMPLIANCE_PLAN.md` for what's actually wired up (consent gating, the under-13 AI-sharing floor) vs. still open (confirming prod's privacy-engine enforcement mode).
 - Questionnaire: no objectionable content in any category. Unrestricted web access: **No** (Ask Peri is a bounded assistant, not a browser).
 
 ### App Privacy ("Nutrition Label") — answers
@@ -103,8 +103,8 @@ Data collected and **linked to the user**, used only for **App Functionality** (
 - **Other User Content** — written notes and reflections.
 - **Name**, **Email Address** — the account, provided by the school or family.
 - **Coarse Location** — geofence "activity area" checks.
-- **Crash Data / Performance Data** — optional diagnostics.
-Data **NOT** collected: contacts, browsing history, search history, purchases (billing is web-side via the payment processor), identifiers for advertising.
+- **Device ID / Other Diagnostic Data** — Expo's EAS Update service (`expo-updates`) checks `u.expo.dev` on every app launch to deliver over-the-air JS bundle updates; this sends device/runtime identifiers to Expo (Expo Technology, Inc.), not to us, and isn't used for tracking or ads.
+Data **NOT** collected: contacts, browsing history, search history, purchases (billing is web-side via the payment processor), identifiers for advertising, crash/performance analytics (no crash-reporting SDK is integrated — only the platform's own App Store Connect / Play Console crash reports, which aren't app-collected data and don't need a nutrition-label entry).
 **Tracking:** None. The app does not track users across apps or websites.
 
 ---
@@ -191,11 +191,11 @@ Support: <support@peripateticware.com>
 | Name | Yes | No | Account management | Required |
 | Email address | Yes | No | Account management | Required |
 | User-generated content (notes, reflections) | Yes | With teacher | App functionality | Required to submit |
-| Crash logs / diagnostics | Yes | No | Analytics / stability | Optional |
-**Not collected:** financial info, contacts, calendar, browsing history, search history, installed apps, advertising ID.
+| Device or other IDs | Yes | With Expo (EAS Update) | App functionality (OTA update delivery) | Not optional — required for the app to receive bug-fix updates without a store resubmission |
+**Not collected:** financial info, contacts, calendar, browsing history, search history, installed apps, advertising ID, crash/performance analytics (no third-party crash-reporting SDK is integrated).
 - **Data encrypted in transit:** Yes.
 - **Users can request deletion:** Yes — via the app account settings / by contacting support.
-- **Committed to Play Families Policy:** Yes if you keep under-13 users; ensure the privacy policy and consent flow meet it (school authorization + guardian consent).
+- **Committed to Play Families Policy: Yes.** The app has real under-13 students (Student role, `age_group='under_13'` is a live account state, not hypothetical) — this is not conditional. Declare the actual age range, including under-13, under **App content → Target audience and content** in Play Console. The Families Policy's SDK restrictions are already satisfied (see `CHILD_SAFE_SDK_COMPLIANCE_PLAN.md` §1), but the console declaration itself must be made — Google can also reclassify an app as child-directed from content/behavior signals regardless of the declared answer, so this isn't optional paperwork.
 
 ---
 

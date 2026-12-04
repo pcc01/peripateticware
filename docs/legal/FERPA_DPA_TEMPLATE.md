@@ -122,6 +122,73 @@ Provider will comply with comparable student-privacy statutes where the LEA
 operates (e.g. Colorado C.R.S. § 22-16, Connecticut P.A. 16-189, Illinois SOPPA
 105 ILCS 85). Specific state addenda to be attached as applicable.
 
+## Addendum D — International schools (GDPR and other non-US jurisdictions)
+
+> Added 2026-10-12, alongside `CHILD_SAFE_SDK_COMPLIANCE_PLAN.md` §3. **Do not
+> check the "transfer safeguard in place" box below until a real mechanism
+> (SCCs executed, or EU-U.S. Data Privacy Framework self-certification
+> completed) actually exists** — as of this addendum's drafting, none does.
+> This addendum gives the LEA/school the language to expect; it does not by
+> itself create the safeguard.
+
+For an LEA/school outside the United States, this DPA is supplemented as
+follows:
+
+**D.1 — International transfer.** Provider's infrastructure is located in
+the United States. Provider will, before processing this LEA's student data:
+either (a) maintain a current self-certification under the EU-U.S. Data
+Privacy Framework (or successor framework) covering the data transferred, or
+(b) execute Standard Contractual Clauses (or the LEA's jurisdiction's
+equivalent approved mechanism — e.g. Türkiye's KVKK Board-published standard
+contract) with the LEA, and will provide a copy on request. **[mechanism and
+date to be completed once executed — see §D.1 note above]**.
+
+**D.2 — Supplementary measures.** Provider maintains the technical and
+organizational measures listed in §5 of this DPA (encryption in transit and
+at rest for PII, role-based access control, audit logging) as the
+supplementary measures required alongside the Article 46 transfer mechanism
+in §D.1, consistent with the EDPB's post-*Schrems II* guidance.
+
+**D.3 — Parental/guardian consent age.** Provider's age-gating (see the
+product's privacy engine) applies a parental-consent threshold at **16**
+years old for EU/EEA students and other jurisdictions with an equivalent
+threshold (e.g. Argentina's Ley 25.326), rather than the US's 13-year COPPA
+threshold, matching GDPR Art. 8. A student under that threshold is not
+activated until parental consent is recorded, and is excluded from any
+feature (including AI-assisted chat) that shares their content with a
+third-party processor until that consent is granted.
+
+**D.4 — Data subject rights.** Provider will respond to a verified request
+for access, rectification, erasure, portability, or objection within **30
+days**, consistent with GDPR Arts. 15–21 (shorter if the LEA's jurisdiction
+requires it — e.g. confirm against the specific jurisdiction's own catalog
+entry in `backend/config/jurisdictions/`).
+
+**D.5 — Breach notification.** Provider will notify the LEA without undue
+delay and no later than **72 hours** after confirming a breach affecting
+this LEA's student data (same clock as GDPR Art. 33's own regulator-facing
+deadline), in addition to — not instead of — §6's general breach clause.
+Where the LEA's jurisdiction requires Provider to separately notify a
+regulator directly (e.g. Türkiye's KVKK Board, which requires notice within
+**5 business days of executing a transfer safeguard**, a different trigger
+than a breach), Provider will do so and inform the LEA.
+
+**D.6 — Subprocessors.** Each subprocessor that itself receives this LEA's
+student data (hosted AI inference providers, Expo's EAS Update service) is
+bound by Provider to the same international-transfer mechanism as §D.1,
+flowed down rather than independently negotiated by the LEA.
+
+**D.7 — EU representative.** Provider's EU Art. 27 representative, if
+appointed, is: **[name / firm, address, contact — to be completed]**. Until
+appointed, the LEA's primary point of contact for data-protection matters is
+Provider's support address in the signature block below.
+
+**D.8 — Jurisdiction-specific addenda.** A jurisdiction not covered by D.1–D.7
+(e.g. South Korea's location-information-export regime, mainland China's
+PIPL) may have requirements this addendum does not resolve — see
+`CHILD_SAFE_SDK_COMPLIANCE_PLAN.md` §3 for the current assessment per
+locale before signing with an LEA in one of those jurisdictions.
+
 ---
 
 **Signatures**

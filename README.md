@@ -63,6 +63,8 @@ This is a full-stack, production-grade application with a web frontend, REST API
 - **Breach Notification:** GDPR Art. 33/34 workflow — `BreachIncident` model, 7 admin endpoints, DPA notification, hourly overdue-incident checker
 - **Email Service:** SMTP-backed transactional email (verification, password reset, parent consent)
 - **Standards & Rubrics:** Upload PDFs/CSVs; AI extracts criteria; coverage reporting (unions manual mappings and AI-suggested graph alignments); GraphRAG semantic + structural search
+- **Standards Auto-Apply:** Every activity create/update automatically runs standards suggestion and writes `content_alignments` (AI-suggested, pending teacher approval); manual add/approve/reject/remove endpoints; standards-first generation (pick standards, generate an activity for them, subject/grade derived from the standard)
+- **Messaging:** Teacher-to-student/parent messaging with multi-recipient send (pick several specific students, not just one or "all"), classroom announcements, and student reply-only threads
 - **Export Service:** Portfolio PDF and activity log CSV generation; Cloudflare R2 storage with local fallback
 - **Subscription Tiers:** Starter, School, Homeschool Family tiers enforced via 402 gates; Paddle billing integration; `UpgradeCTA` modal wired globally
 - **Admin Panel:** User management, fine-grained RBAC, audit logs, env editor, privacy config, AI rate-limit enforcement
@@ -72,7 +74,8 @@ This is a full-stack, production-grade application with a web frontend, REST API
 ### Frontend — React + TypeScript + Vite
 - **Five Role Dashboards:** Teacher, Student, Parent, Admin, Homeschool — each with sidebar nav, stat cards, and role-specific tools
 - **Platform Admin (Commercial License Only):** Multi-tenant org management, per-org AI config, usage dashboards, audit log, AI settings — gated behind the Platform role; only available to licensed operators
-- **Activity Manager:** Full create/edit/publish flow with map-based location picker; hero image and attachment upload via R2
+- **Activity Manager:** Guided multi-step creation wizard (start picker → place/about → outcomes → standards suggestions), backed by a teacher-owned reusable learning-outcomes library; full create/edit/publish flow with map-based location picker; hero image and attachment upload via R2
+- **Messaging:** `TeacherMessagesPage` (multi-recipient compose, classroom announcements, conversation threads) and `StudentMessagesPage` (announcements + reply-only threads)
 - **Field Notes & Projects:** Student-initiated field note editor, self-project view, peer project collaboration
 - **Proposals (Reverse Scavenger Hunt):** Students propose activities; teachers review and approve
 - **Standards Library:** Upload, review, and map curriculum standards (CCSS, NGSS, TEKS, state reporting)
@@ -109,17 +112,87 @@ Full detail: `PRD-graphrag-migration-2026-08-16.md`.
 - **Retrieval latency fixed.** Two full-table-scan queries, found by splitting `retrieval_time_ms` into `embed_ms`/`db_ms`/`expand_ms` and EXPLAIN-ANALYZing prod: no index on `standards_items.is_retired` (the retirement fix's own `NOT EXISTS` check was Seq Scanning ~561k rows every call) and no index on `standards_associations.destination_item_id` (Seq Scanning 669,858 rows every call for graph expansion). Both indexed. Prod's per-query latency: **623–690ms → 114–233ms**, faster than the pre-fix baseline, not just back to it.
 - **Quality-parity methodology built.** Local (Ollama) and prod (Voyage) embed with different models on different score scales, so raw relevance scores were never comparable. Built a keyword-derived ground truth (independent of either model) and measured precision/recall instead: **local 0.267/0.033, prod 0.313/0.029 avg** — statistically comparable. The apparent "prod is worse" read from raw scores alone was not supported once measured properly.
 
-**In progress — hybrid (vector + lexical) retrieval:**
+**Done (Aug 17, 2026) — hybrid (vector + lexical) retrieval:**
 Investigating the two lowest-scoring eval categories surfaced one real, narrow gap: for *"figurative
 language in poetry analysis"*, prod's pure vector search returns items about "poetic technique" (rhyme,
 stanza) instead of the literal concept the query asked about, because nothing in Stage 1 has a
 lexical-match signal — if a phrase match isn't among the embedding model's nearest neighbors, it's
 just gone, and that's provider-dependent (Ollama happened to surface one hit here; Voyage surfaced
-zero). Scoped fix, not yet built: add a Postgres full-text (GIN) index over `rag_documents.content`,
-run it as a second Stage-1 candidate channel alongside the existing pgvector search, and merge the two
-ranked lists via Reciprocal Rank Fusion (RRF) rather than trying to normalize two incompatible score
-scales. Touches `routes/inference.py`'s seed query for every `rag-retrieve` call, so it ships behind
-thorough local + prod verification before merge, same as the fixes above.
+zero). Fixed: a Postgres full-text (GIN) index over `rag_documents.content`
+(`20260817c_rag_documents_fulltext.py`, `'simple'` config — not `'english'`, since the corpus is
+genuinely multilingual and English stemming would mis-stem the Spanish-translated standards) backs a
+second Stage-1 candidate channel alongside the existing pgvector search. The two ranked lists are
+merged by **Reciprocal Rank Fusion** (`RRF_K = 60`, the standard Cormack et al. 2009 constant,
+unmodified) rather than trying to normalize two incompatible score scales — cosine similarity and
+`ts_rank` aren't comparable, the same problem that made raw local/prod score comparisons meaningless
+above. Note this is Postgres's native text-search ranking (`ts_rank`), not literal Okapi BM25 — it
+lacks BM25's explicit term-frequency saturation and document-length normalization, but that's fine for
+RRF fusion since RRF only consumes rank order, not calibrated scores. Landed in `routes/inference.py`'s
+seed query for every `rag-retrieve` call, with two correctness follow-ups the same day: the lexical
+query is two-tier (AND-of-terms first — cheap and selective enough for the GIN index + `LIMIT` to stay
+fast — falling back to OR-of-terms, ranked by `ts_rank`, only when AND finds nothing) with a stopword
+filter, after an OR-first version proved to cost 2–7s on prod.
+
+**Built, Oct 2, 2026 — cross-encoder reranking on top of the fused seeds, ships dark (not live):**
+RRF fusion is a cheap approximate signal — it can't tell a close-but-not-quite match from the actual
+best answer among similar-looking candidates, because it never reads the query and candidate together.
+Added an optional reranking stage (`services/rerank_service.py`) that re-scores Stage 1's fused seed set
+against the literal query text via a cross-encoder (Voyage's `rerank-3-lite`), before graph expansion
+walks outward from them. Only reranks the small seed set, never the whole corpus; feature-flagged via
+`RERANK_ENABLED` (`core/config.py`, **default `false`**) and fail-open — a reranking failure or the flag
+left off just keeps Stage 1's own RRF order, exactly as before this existed. Deliberately shipped dark
+rather than turned on: the plan (`PRD-standards-extensibility-reranking-2026-10-02.md` §1) is to A/B it
+against current recall/precision before flipping it on anywhere, local or prod — so as of this writing
+the code path is live in the repo but `RERANK_ENABLED` is not set `true` in either environment, and
+every real `rag-retrieve` call still returns Stage 1's RRF order unchanged.
+
+---
+
+## 📬 Messaging, Standards Auto-Apply & Wayfinding (Sep 15 – Oct 14, 2026)
+
+Feature work shipped after the GraphRAG log above, kept close to the code the same way.
+
+**Messaging:**
+- Multi-recipient teacher messaging — teachers could previously message only one student/parent or
+  broadcast to the whole classroom, with no way to pick several specific recipients. Extended the
+  shared backend contract (`student_id` → `student_ids`) plus the mobile and web compose UIs.
+- `StudentMessagesPage` added on web (students previously had no web messaging UI at all, only a
+  read-only announcements preview) — announcements + reply-only conversation threads, mirroring the
+  mobile app's equivalent screens and the teacher side's thread-view pattern.
+- Fixed names rendering as raw Fernet ciphertext in the compose picker and thread views — every
+  messaging/announcements endpoint queried `users.full_name`/`email` via raw SQL, which bypasses the
+  ORM's transparent-decryption `TypeDecorator`. Also fixed `search_recipients`, which had been
+  silently returning empty results for every real search (`ILIKE` against ciphertext never matches).
+
+**Standards auto-apply & activity creation:**
+- `content_alignments`/`activity_standards_map` existed but nothing ever wrote to them — every
+  activity create/update now automatically runs standards suggestion and writes AI-suggested,
+  teacher-approvable alignments; manual add/approve/reject/remove endpoints; standards-first
+  generation (pick a standard, generate an activity for it).
+- Activity creation rebuilt as a guided multi-step wizard (start picker → place/about → outcomes →
+  standards suggestions), backed by a new teacher-owned reusable learning-outcomes library.
+
+**Wayfinding & privacy publish-time fixes:**
+- Root-caused a long-standing upstream `expo-location` bug where iOS Simulator's `watchPositionAsync`
+  delivers exactly one GPS fix and never again; added a Simulator-only polling fallback, gated so real
+  phones keep the efficient native watch.
+- Switched the live tile layer off `tile.openstreetmap.org` (403ing — direct production use violates
+  OSM's tile usage policy regardless of headers) to LocationIQ, and disabled the OSM bulk tile-prefetch
+  cache for the same reason.
+- Fixed the teacher Edit-route 404 (`/teacher/activities/{id}/edit` was never registered) across all
+  three call sites, and added waypoint round-trip test coverage that nothing previously exercised.
+- Publish-time compliance pre-check was hardcoding `location`/`photo`/`audio`/`behavioral` as collected
+  for every activity regardless of actual settings — directly contradicting rung B wayfinding's design
+  promise that "no coordinate is transmitted." Now each is only flagged when the activity's actual
+  settings indicate it (wayfinding capability ceiling ≥ C for location; a waypoint's
+  `capture_requirements` for photo; `ai_interaction_mode == 'ai_chat'` for behavioral, since that mode
+  genuinely does send a transcript to a third-party provider).
+- Android wayfinding + geofence verified green on prod (Oct 8, 2026); iOS still open.
+
+**Eval harness now tracked:** `backend/eval/standards_eval/` (retrieval, state-PDF-import coverage vs.
+CASE, end-to-end alignment measurement) existed locally but had never been committed — repo-level
+audits saw no evaluation framework at all. Now in git; generator/judge default to Ollama, Claude kept
+as an opt-in independent judge for calibration.
 
 ---
 
@@ -550,8 +623,8 @@ Peripateticware launches. Teachers create location-based activities. Students ex
 
 ---
 
-**Build Date:** June 2026 (GraphRAG migration: August 2026 — see `PRD-graphrag-migration-2026-08-16.md`; security/performance/accessibility hardening: Aug–Sep 2026 — see above)
-**Status:** Production-ready core — web app stable, mobile built and field-tested, GraphRAG pipeline live
+**Build Date:** June 2026 (GraphRAG migration: August 2026 — see `PRD-graphrag-migration-2026-08-16.md`; security/performance/accessibility hardening: Aug–Sep 2026; messaging/standards-auto-apply/wayfinding feature work: Sep–Oct 2026 — see above)
+**Status:** Production-ready core — web app stable, mobile built and field-tested, GraphRAG pipeline live (hybrid vector+lexical retrieval via RRF; cross-encoder reranking built but shipped dark, not yet enabled)
 **License:** Business Source License 1.1 → Apache 2.0 (May 2030)
 
 **Welcome to the future of location-based learning. 🌍📚**
