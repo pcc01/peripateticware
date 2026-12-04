@@ -92,6 +92,7 @@ from translate_sync import (
     cldr_capitalization_issues,
 )
 from retranslate_flagged import NS_MAP
+from localization_provenance import Actor, parse_operator
 
 FRONTEND_DIR = Path(__file__).parent.parent
 LOCALES_DIR = FRONTEND_DIR / "public" / "locales"
@@ -406,13 +407,47 @@ class TowerReviewer:
     (same model tag the crawler uses)."""
 
     def __init__(self, backend: str = TOWER_BACKEND,
-                 n_gpu_layers: int = TOWER_N_GPU_LAYERS, n_ctx: int = TOWER_N_CTX):
+                 n_gpu_layers: int = TOWER_N_GPU_LAYERS, n_ctx: int = TOWER_N_CTX,
+                 gguf_repo: str = TOWER_GGUF_REPO, gguf_file: str = TOWER_GGUF_FILE,
+                 ollama_model: str = TOWER_OLLAMA_MODEL, ollama_url: str = TOWER_OLLAMA_URL):
         self.backend = backend  # auto | llamacpp | ollama -> resolved on _load
         self.n_gpu_layers = n_gpu_layers
         self.n_ctx = n_ctx
+        # Per-run overrides (review_pipeline's model chooser passes these);
+        # default to the module-level env config.
+        self.gguf_repo = gguf_repo
+        self.gguf_file = gguf_file
+        self.ollama_model = ollama_model
+        self.ollama_url = ollama_url.rstrip("/")
+        self.resolved_backend: str | None = None   # set once _load picks one
+        self.model_id = gguf_file or gguf_repo     # refined on load
         self.label = "TowerInstruct-7B-v0.1 Q4_K_M (backend not loaded)"
         self._llm = None
         self._ollama_ready = False
+
+    def as_actor(self) -> Actor:
+        """The reviewer as a structured provenance Actor — written into every
+        .xlf a redrive of this report touches (parity with content-provenance's
+        scorer agent). Deterministic-only runs still produce a real Actor so
+        the graph records that a review happened and what judged it."""
+        if self.backend == "none" or "deterministic" in self.label:
+            return Actor.ai("LOCALQA", "deterministic-checks", role="reviewer",
+                            organization="Peripateticware",
+                            name="deterministic checks (no model)")
+        rb = self.resolved_backend or self.backend
+        model = self.model_id
+        if rb == "ollama":
+            model = self.ollama_model
+        return Actor.ai(
+            "TOWER", model, role="reviewer", organization="Unbabel",
+            name=f"TowerInstruct-7B-v0.1 Q4_K_M ({rb})",
+            parameters={"backend": rb, "n_ctx": self.n_ctx,
+                        "n_gpu_layers": self.n_gpu_layers,
+                        "gguf_repo": self.gguf_repo,
+                        "weights": "TowerInstruct-7B-v0.1", "quant": "Q4_K_M",
+                        "prompt": "error-span QE ([INST]...[/INST])",
+                        "score_weights": SCORE_WEIGHTS},
+        )
 
     # -- llama-cpp-python path -------------------------------------------------
 
@@ -421,21 +456,23 @@ class TowerReviewer:
         from llama_cpp import Llama  # may raise ImportError/RuntimeError (DLLs)
         from huggingface_hub import hf_hub_download, list_repo_files
 
-        filename = TOWER_GGUF_FILE
+        filename = self.gguf_file
         if not filename:
-            candidates = [f for f in list_repo_files(TOWER_GGUF_REPO)
+            candidates = [f for f in list_repo_files(self.gguf_repo)
                           if "q4_k_m" in f.lower() and f.lower().endswith(".gguf")]
             if not candidates:
-                raise RuntimeError(f"No Q4_K_M .gguf found in {TOWER_GGUF_REPO} — "
-                                   f"set TOWER_GGUF_FILE explicitly.")
+                raise RuntimeError(f"No Q4_K_M .gguf found in {self.gguf_repo} — "
+                                   f"set --gguf-file / TOWER_GGUF_FILE explicitly.")
             filename = candidates[0]
 
-        print(f"Loading model {TOWER_GGUF_REPO} :: {filename} "
+        print(f"Loading model {self.gguf_repo} :: {filename} "
               f"(n_gpu_layers={self.n_gpu_layers}, n_ctx={self.n_ctx})...")
-        model_path = hf_hub_download(repo_id=TOWER_GGUF_REPO, filename=filename)
+        model_path = hf_hub_download(repo_id=self.gguf_repo, filename=filename)
         self._llm = Llama(model_path=model_path, n_ctx=self.n_ctx,
                           n_gpu_layers=self.n_gpu_layers, verbose=False)
-        self.label = "TowerInstruct-7B-v0.1 Q4_K_M (llama-cpp-python)"
+        self.model_id = filename
+        self.resolved_backend = "llamacpp"
+        self.label = f"TowerInstruct-7B-v0.1 Q4_K_M (llama-cpp-python: {filename})"
         print("Model loaded (llama-cpp-python).")
 
     # -- Ollama path -------------------------------------------------------------
@@ -448,8 +485,8 @@ class TowerReviewer:
             return
 
         def _attempt(t: int):
-            r = requests.post(f"{TOWER_OLLAMA_URL}/api/generate",
-                              json={"model": TOWER_OLLAMA_MODEL,
+            r = requests.post(f"{self.ollama_url}/api/generate",
+                              json={"model": self.ollama_model,
                                     "prompt": "[INST] Say OK. [/INST]", "stream": False,
                                     "keep_alive": "60m"},
                               timeout=t)
@@ -458,21 +495,23 @@ class TowerReviewer:
         try:
             _attempt(120)
         except requests.exceptions.ConnectionError:
-            raise RuntimeError(f"Cannot reach Ollama at {TOWER_OLLAMA_URL} — is it running? (ollama serve)")
+            raise RuntimeError(f"Cannot reach Ollama at {self.ollama_url} — is it running? (ollama serve)")
         except requests.exceptions.ReadTimeout:
             print(f"No response within 120s — likely a cold model load, retrying with 360s...")
             _attempt(360)
         except requests.exceptions.HTTPError as e:
-            raise RuntimeError(f"Ollama error for model '{TOWER_OLLAMA_MODEL}': {e}\n"
-                               f"Have you pulled it? ollama pull {TOWER_OLLAMA_MODEL}")
+            raise RuntimeError(f"Ollama error for model '{self.ollama_model}': {e}\n"
+                               f"Have you pulled it? ollama pull {self.ollama_model}")
         self._ollama_ready = True
-        self.label = f"TowerInstruct-7B-v0.1 Q4_K_M (Ollama: {TOWER_OLLAMA_MODEL})"
-        print(f"Ollama backend ready ({TOWER_OLLAMA_URL}, {TOWER_OLLAMA_MODEL}).")
+        self.resolved_backend = "ollama"
+        self.model_id = self.ollama_model
+        self.label = f"TowerInstruct-7B-v0.1 Q4_K_M (Ollama: {self.ollama_model})"
+        print(f"Ollama backend ready ({self.ollama_url}, {self.ollama_model}).")
 
     def _evaluate_ollama(self, prompt: str) -> str:
         def _attempt(t: int) -> str:
-            resp = requests.post(f"{TOWER_OLLAMA_URL}/api/generate",
-                                 json={"model": TOWER_OLLAMA_MODEL, "prompt": prompt,
+            resp = requests.post(f"{self.ollama_url}/api/generate",
+                                 json={"model": self.ollama_model, "prompt": prompt,
                                        "stream": False,
                                        "keep_alive": "60m",  # don't unload between evals
                                        "options": {"temperature": 0.0, "num_predict": 384}},
@@ -532,8 +571,16 @@ def rank_items(items: list[dict]) -> list[dict]:
 
 
 def write_reports(json_path: Path, items: list[dict], threshold_hint: float,
-                  started_at: str, complete: bool, reviewer_label: str) -> None:
+                  started_at: str, complete: bool, reviewer_label: str,
+                  reviewer_actor: dict | None = None, operator: dict | None = None) -> None:
     items = rank_items(items)
+    if reviewer_actor:
+        # Stamp each item with the reviewer's agent @id so a later redrive can
+        # attribute the QualityAssessment per key even if a future run mixes
+        # reviewers. Global reviewer_actor stays the source of truth.
+        rid = Actor.from_dict(reviewer_actor).agent_id
+        for it in items:
+            it.setdefault("reviewer", rid)
     per_locale: dict[str, dict] = {}
     for it in items:
         e = per_locale.setdefault(it["locale"], {"reviewed": 0, "flagged_at_hint": 0, "source_chars_at_hint": 0})
@@ -546,6 +593,8 @@ def write_reports(json_path: Path, items: list[dict], threshold_hint: float,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "started_at": started_at,
         "reviewer": reviewer_label,
+        "reviewer_actor": reviewer_actor,   # structured Actor.to_dict() — the review MODEL, for provenance
+        "operator": operator,               # structured human Actor.to_dict() — who ran the review
         "complete": complete,
         "scoring": {"scale": "0-100 (lower = worse)",
                     "threshold_hint": threshold_hint,
@@ -613,6 +662,16 @@ def main() -> None:
                           "Pairs needing LLM judgment are marked needs_review.")
     ap.add_argument("--n-gpu-layers", type=int, default=TOWER_N_GPU_LAYERS)
     ap.add_argument("--n-ctx", type=int, default=TOWER_N_CTX)
+    # Review-MODEL selection (review_pipeline's model chooser passes these;
+    # env vars remain the fallback). llamacpp path uses --gguf-*; ollama path
+    # uses --ollama-model.
+    ap.add_argument("--gguf-repo", default=TOWER_GGUF_REPO, help="HF repo for the GGUF review model")
+    ap.add_argument("--gguf-file", default=TOWER_GGUF_FILE, help="Exact .gguf filename (default: auto-pick Q4_K_M)")
+    ap.add_argument("--ollama-model", default=TOWER_OLLAMA_MODEL, help="Ollama tag for the review model")
+    ap.add_argument("--ollama-url", default=TOWER_OLLAMA_URL, help="Ollama server URL")
+    ap.add_argument("--operator", default=None,
+                     help="Human running this review — 'Name', 'Name <role>', or 'Name | Org'. "
+                          "Default: LOCALIZATION_OPERATOR / git user.name / $USERNAME.")
     ap.add_argument("--out", default=None,
                      help="Report path (default: frontend/qa/retranslation_keys_<ts>.json)")
     args = ap.parse_args()
@@ -629,9 +688,14 @@ def main() -> None:
     json_path = Path(args.out) if args.out else QA_DIR / f"retranslation_keys_{ts_now}.json"
     json_path.parent.mkdir(parents=True, exist_ok=True)
 
-    reviewer = TowerReviewer(args.backend, args.n_gpu_layers, args.n_ctx)
+    reviewer = TowerReviewer(args.backend, args.n_gpu_layers, args.n_ctx,
+                             gguf_repo=args.gguf_repo, gguf_file=args.gguf_file,
+                             ollama_model=args.ollama_model, ollama_url=args.ollama_url)
     if args.no_llm:
+        reviewer.backend = "none"
         reviewer.label = "deterministic checks only (--no-llm)"
+    operator_actor = parse_operator(args.operator, role="operator")
+    print(f"  Operator: {operator_actor.name} ({operator_actor.role})")
     all_items: list[dict] = []
 
     print("=" * 60)
@@ -820,7 +884,9 @@ def main() -> None:
         all_items.extend(locale_items)
         # Checkpoint after EVERY locale so a long run is never a total loss.
         write_reports(json_path, all_items, args.threshold_hint, started_at,
-                      complete=(li == len(locales)), reviewer_label=reviewer.label)
+                      complete=(li == len(locales)), reviewer_label=reviewer.label,
+                      reviewer_actor=reviewer.as_actor().to_dict(),
+                      operator=operator_actor.to_dict())
         flagged = sum(1 for it in locale_items if it["score"] is not None and it["score"] < args.threshold_hint)
         loc_elapsed = int(time.monotonic() - locale_start)
         total_elapsed = int(time.monotonic() - run_start)

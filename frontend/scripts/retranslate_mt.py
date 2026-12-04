@@ -68,7 +68,17 @@ from retranslate_flagged import (
     write_namespace_value,
     apply_xliff_overwrites,
     find_actor_for_version,
+    _redrive_graph_update,
 )
+from localization_provenance import Actor, parse_operator
+
+# Operator (human running this redrive) — set once from --operator in main(),
+# read by apply_ns_xliff_overwrites which has no direct access to args.
+_OPERATOR: Actor | None = None
+
+
+def _redrive_operator() -> Actor | None:
+    return _OPERATOR
 from mt_fallback import FallbackTranslator, UsageLedger, LOCALE_MAP
 from qa_review_llamacpp import locked_value  # value-level DNT (i18n-do-not-translate.md)
 
@@ -257,31 +267,21 @@ def apply_ns_xliff_overwrites(locale: str, ns: str, updates: dict[str, dict]) ->
     global_prov = xlf_data["global_prov"]
     ts = get_timestamp()
 
+    fallback_actor = Actor.from_legacy_label("MT-fallback-chain", role="redriver")
+    operator = _redrive_operator()
+
     meta_tracking: dict[str, dict] = {}
     for k, en_src in en_flat.items():
         hist = historical.get(k, {})
         if k in updates:
             meta = updates[k]
-            key_actor = meta["actor"]
-            old_version = hist.get("version", 0)
-            new_version = old_version + 1
-            old_actor = find_actor_for_version(global_prov, k, old_version) or (
-                "none (previously untranslated)" if old_version < 1 else "unknown model"
+            new_version = hist.get("version", 0) + 1
+            global_prov, prev_label, new_label = _redrive_graph_update(
+                global_prov, k, meta, new_version, ts, fallback_actor, operator
             )
-            global_prov = build_or_update_prov_graph(
-                k, meta["en"], meta["new_value"], key_actor, ts, new_version, global_prov
-            )
-            activity_id = f"activity:translation-{k}-{ts}"
-            for node in global_prov["@graph"]:
-                if node.get("@id") == activity_id:
-                    node["prov:overwroteTranslationBy"] = old_actor
-                    node["prov:overwriteReason"] = meta["reason"]
-                    if meta.get("note"):
-                        node["prov:qaEvaluatorNote"] = meta["note"]
-                    break
             meta_tracking[k] = {
                 "version": new_version,
-                "status": f"overwritten: [{old_actor}] -> [{key_actor}] (reason: {meta['reason']})",
+                "status": f"overwritten: [{prev_label}] -> [{new_label}] (reason: {meta['reason']})",
             }
         else:
             meta_tracking[k] = {
@@ -351,9 +351,23 @@ def main() -> None:
                           "spent only when you explicitly ask.")
     ap.add_argument("--dry-run", action="store_true",
                      help="Print worklist + per-engine budget forecast. No API calls, no writes.")
+    ap.add_argument("--redrive-provider", default=None,
+                     help="Redrive with this generative LLM provider (OLLAMA/CLAUDE/GEMINI/...) "
+                          "INSTEAD of the free-tier NMT chain. Chosen independently of the "
+                          "Stage-1 translation model.")
+    ap.add_argument("--redrive-model", default=None,
+                     help="Model id for --redrive-provider (blank = that provider's default).")
     ap.add_argument("--no-xliff", action="store_true", help="Skip .xlf provenance updates (not recommended)")
+    ap.add_argument("--operator", default=None,
+                     help="Human running this redrive — 'Name', 'Name <role>', or 'Name | Org'. "
+                          "Recorded as a prov:Person on every activity. "
+                          "Default: LOCALIZATION_OPERATOR / git user.name / $USERNAME.")
     ap.add_argument("--out-log", default=None, help="Audit log path (default: frontend/qa/mt_retranslation_log_<ts>.json)")
     args = ap.parse_args()
+
+    global _OPERATOR
+    _OPERATOR = parse_operator(args.operator, role="operator")
+    print(f"Operator: {_OPERATOR.name} ({_OPERATOR.role})")
 
     report_path = Path(args.report) if args.report else find_latest_report()
     if not report_path or not report_path.exists():
@@ -399,7 +413,19 @@ def main() -> None:
         print(f"\n{len(dnt_restores)} key(s) are locked DNT values that were altered — "
               f"restoring English values directly (no API, no budget).")
 
-    ft = FallbackTranslator(ledger=ledger, use_deepl=args.use_deepl, use_lara=args.use_lara)
+    if args.redrive_provider:
+        # Redrive with a chosen generative LLM instead of the free-tier NMT
+        # chain (parity with content-provenance's separate "Retranslate with"
+        # picker). One engine, no character budget.
+        from mt_fallback import LLMEngine
+        llm = LLMEngine(args.redrive_provider, args.redrive_model)
+        if not llm.configured:
+            print("LLM redrive engine failed to initialise — aborting.")
+            sys.exit(1)
+        print(f"Redrive engine: {llm.label}  (LLM — free-tier NMT chain bypassed)")
+        ft = FallbackTranslator(ledger=ledger, engines=[llm], use_deepl=False, use_lara=False)
+    else:
+        ft = FallbackTranslator(ledger=ledger, use_deepl=args.use_deepl, use_lara=args.use_lara)
 
     # Protect embedded demo/contact emails exactly like translate_sync.py
     # does, and locked terms (product name / legal acronyms) the same way:
@@ -492,8 +518,13 @@ def main() -> None:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         })
 
-        rec = {"en": item["source_en"], "new_value": new_val, "reason": reason,
-               "note": note, "actor": result["engine"]}
+        rec = {
+            "en": item["source_en"], "new_value": new_val, "reason": reason, "note": note,
+            "actor": result["engine"],                       # legacy label fallback
+            "redrive_actor": result.get("engine_actor"),      # structured redrive engine
+            "reviewer_actor": item.get("reviewer_actor") or report.get("reviewer_actor"),
+            "quality": {"score": item.get("score"), "reasons": item.get("reasons") or []},
+        }
         if ns == "landing":
             root_xliff.setdefault(locale, {})[key] = rec
         ns_xliff.setdefault((locale, ns), {})[key] = rec
@@ -501,8 +532,9 @@ def main() -> None:
     # ── Provenance write-back ──
     if not args.no_xliff:
         for locale, updates in root_xliff.items():
-            # Per-key "actor" wins inside apply_xliff_overwrites; label param is a fallback.
-            apply_xliff_overwrites(locale, updates, "MT-fallback-chain")
+            # Per-key redrive_actor/reviewer_actor drive the structured graph;
+            # the label param is only a fallback for records lacking them.
+            apply_xliff_overwrites(locale, updates, "MT-fallback-chain", operator=_OPERATOR)
         for (locale, ns), updates in ns_xliff.items():
             if ns == "landing":
                 continue  # landing lives in the root {code}.xlf, handled above

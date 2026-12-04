@@ -61,8 +61,10 @@ from translate_sync import (  # reuse the exact same engine + routing logic mode
     parse_existing_xliff_with_prov,
     write_xliff_prov_file,
     build_or_update_prov_graph,
+    build_prov_graph,
     get_timestamp,
 )
+from localization_provenance import Actor, QualityAssessment
 
 FRONTEND_DIR = Path(__file__).parent.parent
 LOCALES_DIR = FRONTEND_DIR / "public" / "locales"
@@ -186,45 +188,114 @@ def write_namespace_value(locale: str, ns: str, key: str, value: str) -> None:
 # Only the "landing" namespace has a .xlf today (translate_sync.py's own
 # scope), so this only applies to landing-namespace keys.
 
-def find_actor_for_version(global_prov: dict, key: str, version: int) -> str | None:
-    """Walks the existing PROV graph to find which model produced a key's
-    CURRENT version, by following target-entity -> generated_by(activity) ->
-    actor(agent) -> prov:label. Returns None if version 0 (never translated
-    before) or the graph doesn't have the expected shape."""
+def _agent_for_version(global_prov: dict, key: str, version: int) -> tuple[str | None, str | None]:
+    """Walk the PROV graph for the agent that produced a key's version N:
+    target-entity -> (prov:wasGeneratedBy | generated_by) activity ->
+    (prov:wasAssociatedWith[0] | actor) agent. Tolerant of both the
+    pre-parity and the structured graph shapes.
+
+    Returns (agent_@id, display_label) — either may be None."""
     if version < 1:
-        return None
+        return None, None
     graph = global_prov.get("@graph", [])
-    target_id = f"entity:target-{key}-v{version}"
-    target_node = next((n for n in graph if n.get("@id") == target_id), None)
-    if not target_node:
-        return None
-    activity_id = target_node.get("generated_by", {}).get("@id")
-    activity_node = next((n for n in graph if n.get("@id") == activity_id), None)
-    if not activity_node:
-        return None
-    agent_id = activity_node.get("actor", {}).get("@id")
-    agent_node = next((n for n in graph if n.get("@id") == agent_id), None)
-    if not agent_node:
-        return None
-    return agent_node.get("prov:label", "").replace("Translation Engine Profile: ", "") or None
+    target = next((n for n in graph if n.get("@id") == f"entity:target-{key}-v{version}"), None)
+    if not target:
+        return None, None
+    gen = target.get("prov:wasGeneratedBy") or target.get("generated_by") or {}
+    activity = next((n for n in graph if n.get("@id") == gen.get("@id")), None)
+    if not activity:
+        return None, None
+    assoc = activity.get("prov:wasAssociatedWith")
+    agent_id = None
+    if isinstance(assoc, list) and assoc:
+        agent_id = assoc[0].get("@id")
+    if not agent_id:
+        agent_id = (activity.get("actor") or {}).get("@id")
+    agent = next((n for n in graph if n.get("@id") == agent_id), None)
+    label = None
+    if agent:
+        label = agent.get("prov:label") or agent.get("@id")
+        if isinstance(label, str):
+            label = label.replace("Translation Engine Profile: ", "") or None
+    return agent_id, label
 
 
-def apply_xliff_overwrites(locale: str, updates: dict[str, dict], new_actor_label: str) -> None:
-    """Rewrites {locale}.xlf so each overwritten key's history explicitly
-    records: previous translation (and which model produced it), the new
-    translation (and which model — this run's), and why it was overwritten
-    (the QA reason/evaluator note). `updates` is {key: {"en", "new_value",
-    "reason", "note"}} — only landing-namespace keys actually touched.
+def find_actor_for_version(global_prov: dict, key: str, version: int) -> str | None:
+    """Back-compat: the display label only (was the whole return before parity)."""
+    return _agent_for_version(global_prov, key, version)[1]
 
-    Per-key actor: an update record may also carry an "actor" of its own,
-    which then wins over `new_actor_label` for that key. A single
-    retranslate_mt.py run can legitimately span multiple engines (the
-    Lara -> DeepL -> Microsoft chain switches engines when a free-tier
-    budget runs out mid-run), so one label per run can no longer describe
-    every key. Callers that use one engine for the whole run (this script)
-    are unaffected — omitting "actor" preserves the old behavior exactly."""
+
+def _redrive_graph_update(global_prov: dict, key: str, meta: dict, new_version: int, ts: str,
+                          fallback_actor: "Actor", operator: "Actor | None") -> tuple[dict, str, str]:
+    """One key's structured redrive step. Emits a `Translation` activity
+    (source_event=redrive) attributed to the redrive engine, a
+    `QualityAssessment` activity attributed to the review MODEL (when the
+    report carried one) with the score/reasons/note, a `wasInformedBy` link
+    between them, and a `wasRevisionOf` chain back to the version replaced —
+    parity with content-provenance's prov_builder. Returns
+    (graph, prev_display_label, new_display_label)."""
+    redrive_actor = (Actor.from_dict(meta["redrive_actor"]) if meta.get("redrive_actor")
+                     else Actor.from_legacy_label(meta.get("actor") or "", role="redriver")
+                     if meta.get("actor") else fallback_actor)
+    reviewer_actor = Actor.from_dict(meta["reviewer_actor"]) if meta.get("reviewer_actor") else None
+
+    prev_agent_id, prev_label = _agent_for_version(global_prov, key, new_version - 1)
+    prev_label = prev_label or ("none (previously untranslated)" if new_version <= 1 else "unknown model")
+
+    quality = None
+    if reviewer_actor is not None:
+        q = meta.get("quality") or {}
+        quality = QualityAssessment(
+            scorer=reviewer_actor,
+            score=q.get("score"),
+            reasons=list(q.get("reasons") or []),
+            note=meta.get("note") or q.get("note"),
+            assessed_version=max(new_version - 1, 1),
+        )
+
+    global_prov = build_prov_graph(
+        key, meta["en"], meta["new_value"],
+        version=new_version, ts=ts,
+        translator=redrive_actor,
+        operators=[operator] if operator else (),
+        activity_type="Translation",
+        source_event="redrive",
+        quality=quality,
+        overwrote_agent_id=prev_agent_id,
+        overwrite_reason=meta["reason"],
+        existing_graph=global_prov,
+    )
+    # When no review model was recorded, still leave the human-readable
+    # overwrite note on the translation activity (old behaviour).
+    if quality is None:
+        act = next((n for n in global_prov["@graph"]
+                    if n.get("@id") == f"activity:translation-{key}-{ts}"), None)
+        if act is not None:
+            act["provx:overwriteReason"] = meta["reason"]
+            if meta.get("note"):
+                act["provx:qaEvaluatorNote"] = meta["note"]
+    return global_prov, prev_label, redrive_actor.name
+
+
+def apply_xliff_overwrites(locale: str, updates: dict[str, dict], new_actor_label: str,
+                           *, operator: "Actor | None" = None) -> None:
+    """Rewrites {locale}.xlf so each overwritten landing-namespace key's history
+    records — as structured W3C-PROV — the previous translation and the model
+    that produced it, the new translation and the redrive engine, the review
+    MODEL's judgement (score/reasons/note) as its own QualityAssessment
+    activity, the operator who ran it, and the v(N-1) -> vN revision link.
+
+    `updates` is {key: {"en", "new_value", "reason", "note",
+                        "redrive_actor"?: Actor.to_dict(),
+                        "reviewer_actor"?: Actor.to_dict(),
+                        "quality"?: {"score", "reasons"},
+                        "actor"?: <legacy label string>}}.
+    Legacy callers passing only "actor" (or relying on `new_actor_label`)
+    keep working — the label is parsed into a structured Actor."""
     if not updates:
         return
+
+    fallback_actor = Actor.from_legacy_label(new_actor_label, role="redriver")
 
     xlf_path = LOCALES_DIR / f"{locale}.xlf"
     en_flat = flatten_json(load_json(LOCALES_DIR / "en" / "landing.json"))
@@ -246,30 +317,13 @@ def apply_xliff_overwrites(locale: str, updates: dict[str, dict], new_actor_labe
         hist = historical.get(k, {})
         if k in updates:
             meta = updates[k]
-            key_actor = meta.get("actor") or new_actor_label
-            old_version = hist.get("version", 0)
-            new_version = old_version + 1
-            old_actor = find_actor_for_version(global_prov, k, old_version) or (
-                "none (previously untranslated)" if old_version < 1 else "unknown model"
+            new_version = hist.get("version", 0) + 1
+            global_prov, prev_label, new_label = _redrive_graph_update(
+                global_prov, k, meta, new_version, ts, fallback_actor, operator
             )
-
-            global_prov = build_or_update_prov_graph(
-                k, meta["en"], meta["new_value"], key_actor, ts, new_version, global_prov
-            )
-            # Annotate the activity node build_or_update_prov_graph just added
-            # with an explicit human-readable overwrite record.
-            activity_id = f"activity:translation-{k}-{ts}"
-            for node in global_prov["@graph"]:
-                if node.get("@id") == activity_id:
-                    node["prov:overwroteTranslationBy"] = old_actor
-                    node["prov:overwriteReason"] = meta["reason"]
-                    if meta.get("note"):
-                        node["prov:qaEvaluatorNote"] = meta["note"]
-                    break
-
             meta_tracking[k] = {
                 "version": new_version,
-                "status": f"overwritten: [{old_actor}] -> [{key_actor}] (reason: {meta['reason']})",
+                "status": f"overwritten: [{prev_label}] -> [{new_label}] (reason: {meta['reason']})",
             }
         else:
             meta_tracking[k] = {

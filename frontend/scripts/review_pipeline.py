@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import json
 import platform
 import re
 import subprocess
@@ -34,26 +35,50 @@ SCRIPTS_DIR = Path(__file__).parent
 FRONTEND_DIR = SCRIPTS_DIR.parent
 QA_DIR = FRONTEND_DIR / "qa"
 
+sys.path.insert(0, str(SCRIPTS_DIR))
+from model_registry import (  # noqa: E402
+    choose_model as registry_choose_model,
+    discovery_status,
+    list_models,
+    FALLBACK_PRESETS,
+    NO_MODEL_PROVIDERS,
+    resolve_org,
+)
+from localization_provenance import parse_operator, default_operator_name  # noqa: E402
+
 CRAWLER = SCRIPTS_DIR / "localization_qa_crawler.py"
 RETRANSLATOR = SCRIPTS_DIR / "retranslate_flagged.py"
 OFFLINE_REVIEWER = SCRIPTS_DIR / "qa_review_llamacpp.py"
 MT_RETRANSLATOR = SCRIPTS_DIR / "retranslate_mt.py"
 MT_FALLBACK = SCRIPTS_DIR / "mt_fallback.py"
 
-PROVIDERS = ["OLLAMA", "CLAUDE", "GEMINI", "DEEPL", "GOOGLE_TRANSLATE", "MICROSOFT"]
+# Where the last run's model/operator choices are cached to pre-fill re-runs
+# (plan decision 8 — git-ignored with the rest of frontend/qa/).
+PIPELINE_CONFIG = QA_DIR / "last_pipeline_config.json"
 
-# Convenience presets for API providers we can't enumerate locally the way
-# `ollama list` enumerates local models. These are just a starting menu —
-# "Type a custom model name..." is always offered alongside them, since
-# model availability depends on your own API access/account.
-CLAUDE_MODEL_PRESETS = [
-    "claude-opus-4-8", "claude-sonnet-5", "claude-haiku-4-5-20251001", "claude-fable-5",
-]
-GEMINI_MODEL_PRESETS = [
-    "gemini-3.5-flash", "gemini-3.1-pro-preview", "gemini-3.1-flash-lite",
-    "gemini-2.5-pro", "gemini-2.5-flash",
-]
+PROVIDERS = ["OLLAMA", "CLAUDE", "GEMINI", "DEEPL", "GOOGLE_TRANSLATE", "MICROSOFT"]
+LLM_PROVIDERS = ["OLLAMA", "CLAUDE", "GEMINI"]
+
+CLAUDE_MODEL_PRESETS = FALLBACK_PRESETS.get("CLAUDE", [])
+GEMINI_MODEL_PRESETS = FALLBACK_PRESETS.get("GEMINI", [])
 CUSTOM_MODEL_LABEL = "Type a custom model name..."
+
+
+def load_pipeline_config() -> dict:
+    try:
+        return json.loads(PIPELINE_CONFIG.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_pipeline_config(patch: dict) -> None:
+    cfg = load_pipeline_config()
+    cfg.update(patch)
+    try:
+        QA_DIR.mkdir(parents=True, exist_ok=True)
+        PIPELINE_CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    except Exception as e:
+        print(f"(couldn't save pipeline config: {e})")
 
 # Providers translate_sync.py hardcodes a single fixed engine string for,
 # regardless of what --model is passed (see UniversalOrchestrator.__init__).
@@ -157,6 +182,132 @@ def choose_retranslate_provider_and_model() -> tuple[str, str | None]:
     # pick — asking would just collect a value that gets silently ignored.
     print(f"({provider} has no selectable model — it always uses its one fixed engine.)")
     return provider, None
+
+
+# ─── The three parity choosers (translation / review / redrive) + operator ──
+#
+# Peripateticware has no web UI, so these are its equivalent of
+# content-provenance's provider -> live-model dropdowns and the Redrive
+# Console's separate "Evaluate with" / "Retranslate with" pickers. Each
+# selection is written into the .xlf / W3C-PROV file by the sub-script it
+# feeds (see localization_provenance.build_prov_graph).
+
+def choose_operator(cached: dict | None = None) -> str:
+    """The human running this session — recorded as a prov:Person on every
+    activity the run produces. Returns the --operator string the sub-scripts
+    parse ('Name', 'Name <role>', or 'Name | Org')."""
+    cached = cached or {}
+    default = cached.get("operator") or default_operator_name()
+    print("\nWho is running this pipeline? (recorded as a named actor in every .xlf)")
+    name = ask("  Operator name", default)
+    role = ask("  Role (operator / reviewer)", cached.get("operator_role", "operator"))
+    spec = f"{name} <{role}>" if role and role != "operator" else name
+    save_pipeline_config({"operator": name, "operator_role": role})
+    return spec
+
+
+def _choose_provider_and_model(role_label: str, providers: list[str],
+                               default_provider: str, cached_key: str,
+                               cached: dict | None) -> tuple[str, str | None]:
+    cached = cached or {}
+    dp = cached.get(f"{cached_key}_provider", default_provider)
+    if dp not in providers:
+        dp = default_provider
+    provider = choose_from_list(f"{role_label} provider", providers,
+                                default_index=providers.index(dp))
+    model = None
+    if provider not in NO_MODEL_PROVIDERS:
+        model = registry_choose_model(role_label, provider,
+                                      default=cached.get(f"{cached_key}_model"))
+    save_pipeline_config({f"{cached_key}_provider": provider, f"{cached_key}_model": model})
+    return provider, model
+
+
+def choose_translation_model(cached: dict | None = None) -> tuple[str, str | None]:
+    """Stage-1 EN->locale translation model (also the default for an LLM
+    redrive). Feeds translate_sync.py --provider/--model."""
+    print("\n=== TRANSLATION model (Stage 1: EN -> locale) ===")
+    return _choose_provider_and_model("Translation", PROVIDERS, "OLLAMA",
+                                      "translation", cached)
+
+
+def choose_offline_review_model(cached: dict | None = None) -> dict:
+    """Stage-2 offline reviewer/ranker (qa_review_llamacpp.py). Returns a dict
+    of CLI args to pass through. Independent of the translation model."""
+    cached = cached or {}
+    print("\n=== REVIEW model (Stage 2: score existing translations) ===")
+    backends = ["llamacpp (local GGUF)", "ollama (local server)",
+                "deterministic checks only (no model)"]
+    default_idx = {"llamacpp": 0, "ollama": 1, "none": 2}.get(cached.get("review_backend", "llamacpp"), 0)
+    pick = choose_from_list("Review backend", backends, default_index=default_idx)
+
+    args: dict = {}
+    if pick.startswith("deterministic"):
+        args["--no-llm"] = True
+        save_pipeline_config({"review_backend": "none"})
+        return args
+
+    if pick.startswith("llamacpp"):
+        args["--backend"] = "llamacpp"
+        repo = ask("  GGUF HF repo",
+                   cached.get("review_gguf_repo", "s3nh/Unbabel-TowerInstruct-7B-v0.1-GGUF"))
+        args["--gguf-repo"] = repo
+        chosen = registry_choose_model("review", "TOWER", gguf_repo=repo,
+                                       default=cached.get("review_gguf_file"))
+        # TOWER's "presets" entry is a placeholder; only pass a real filename
+        if chosen and chosen.lower().endswith(".gguf"):
+            args["--gguf-file"] = chosen
+        save_pipeline_config({"review_backend": "llamacpp", "review_gguf_repo": repo,
+                              "review_gguf_file": args.get("--gguf-file")})
+        return args
+
+    # ollama
+    args["--backend"] = "ollama"
+    model = registry_choose_model("review", "OLLAMA",
+                                  default=cached.get("review_ollama_model",
+                                                     "hf.co/s3nh/Unbabel-TowerInstruct-7B-v0.1-GGUF:Q4_K_M"))
+    if model:
+        args["--ollama-model"] = model
+    save_pipeline_config({"review_backend": "ollama", "review_ollama_model": model})
+    return args
+
+
+def choose_redrive_model(cached: dict | None = None) -> dict:
+    """Stage-3 redrive engine — deliberately asked separately from Stage 1.
+    Returns a dict of retranslate_mt.py args: either the free-tier NMT chain
+    (with which engines) or a single generative LLM."""
+    cached = cached or {}
+    print("\n=== REDRIVE model (Stage 3: retranslate flagged strings) ===")
+    modes = ["Free-tier NMT chain (Lara -> DeepL -> Microsoft)",
+             "A single generative LLM (chosen independently of Stage 1)"]
+    default_idx = 1 if cached.get("redrive_mode") == "llm" else 0
+    mode = choose_from_list("Redrive engine", modes, default_index=default_idx)
+
+    if mode.startswith("A single"):
+        provider, model = _choose_provider_and_model("Redrive", LLM_PROVIDERS, "OLLAMA",
+                                                     "redrive_llm", cached)
+        save_pipeline_config({"redrive_mode": "llm"})
+        return {"--redrive-provider": provider, "--redrive-model": model}
+
+    save_pipeline_config({"redrive_mode": "nmt"})
+    args: dict = {}
+    if ask_yes_no("Include Lara? (only 10,000 free chars/month)", default=False):
+        args["--use-lara"] = True
+    if ask_yes_no("Include DeepL? (ONE-TIME 500k allowance, never resets)", default=False):
+        args["--use-deepl"] = True
+    return args
+
+
+def _flatten_cli(args: dict) -> list[str]:
+    """{'--foo': 'bar', '--flag': True, '--skip': None} -> ['--foo','bar','--flag']"""
+    out: list[str] = []
+    for k, v in args.items():
+        if v is None or v is False:
+            continue
+        out.append(k)
+        if v is not True:
+            out.append(str(v))
+    return out
 
 
 # ─── Review stage ───────────────────────────────────────────────────────────
@@ -372,7 +523,11 @@ def flow_offline_review() -> None:
     reads locale files directly and scores everything with TowerInstruct via
     llama-cpp-python. Writes a ranked retranslation_keys_<ts>.json with NO
     cutoff (the cutoff is chosen later in the MT retranslate flow)."""
-    args: list[str] = []
+    cached = load_pipeline_config()
+    review_args = choose_offline_review_model(cached)
+    operator = choose_operator(cached)
+
+    args: list[str] = _flatten_cli(review_args) + ["--operator", operator]
     locales = ask("Restrict to specific locales (comma-separated, blank = all)")
     if locales:
         args += ["--locales", locales]
@@ -382,8 +537,6 @@ def flow_offline_review() -> None:
     max_keys = ask("Max model evaluations per locale (blank = no limit; use ~20 for a smoke test)")
     if max_keys:
         args += ["--max-keys", max_keys]
-    if ask_yes_no("Deterministic checks only (--no-llm, instant, no model needed)?", default=False):
-        args += ["--no-llm"]
     sleep_after = ask_yes_no("Put this computer to sleep automatically when the review finishes?", default=False)
 
     cmd = [sys.executable, str(OFFLINE_REVIEWER)] + args
@@ -405,18 +558,25 @@ def choose_ranked_report() -> Path | None:
 
 
 def flow_mt_retranslate() -> None:
-    """Stage 2+3: send keys below a score cutoff through the free-tier
-    Lara -> DeepL -> Microsoft chain and write back JSON + .xlf provenance.
-    The cutoff is chosen HERE — run this as many times as you like against
-    the same review report with different thresholds."""
+    """Stage 2+3: send keys below a score cutoff through the chosen redrive
+    engine (free-tier NMT chain OR a generative LLM) and write back JSON +
+    structured .xlf provenance. The cutoff is chosen HERE — run this as many
+    times as you like against the same review report with different
+    thresholds and different redrive models."""
+    cached = load_pipeline_config()
     # Show the free-tier ledger first so the threshold choice is informed.
     subprocess.run([sys.executable, str(MT_FALLBACK), "--status"])
 
     report_path = choose_ranked_report()
     if not report_path:
         return
+
+    redrive_args = choose_redrive_model(cached)
+    operator = choose_operator(cached)
+
     threshold = ask("Score threshold — keys scoring BELOW this get retranslated", "80")
-    args = ["--report", str(report_path), "--score-threshold", threshold]
+    args = ["--report", str(report_path), "--score-threshold", threshold,
+            "--operator", operator] + _flatten_cli(redrive_args)
 
     locales = ask("Restrict to specific locales (comma-separated, blank = all in report)")
     if locales:
@@ -424,12 +584,6 @@ def flow_mt_retranslate() -> None:
     max_chars = ask("Cap this run's total source characters (blank = no cap)")
     if max_chars:
         args += ["--max-chars", max_chars]
-    if ask_yes_no("Include Lara? Its free tier is only 10,000 chars/month — best saved "
-                  "for small runs (Microsoft alone handles 2M/month)", default=False):
-        args += ["--use-lara"]
-    if ask_yes_no("Include DeepL in the chain? Its 500k allowance is ONE-TIME and never "
-                  "resets — it's held in reserve unless you say yes here", default=False):
-        args += ["--use-deepl"]
     if ask_yes_no("Include keys the reviewer couldn't score (needs_review)?", default=False):
         args += ["--include-unscored"]
     if ask_yes_no("Skip updating .xlf provenance history (not recommended)?", default=False):
@@ -539,19 +693,27 @@ def show_report_summary(report_path: Path) -> None:
 
 
 def flow_full_offline_pipeline() -> None:
-    """The whole improved loop, chained: offline review -> inspect ranking ->
-    choose cutoff -> budget forecast -> translate via the free-tier chain ->
-    sync locale files -> optional re-review of what changed."""
+    """The whole improved loop, chained: pick the review + redrive models +
+    operator -> offline review -> inspect ranking -> choose cutoff -> forecast
+    -> redrive -> sync locale files -> optional re-review of what changed.
+
+    All three model choices and the operator are collected up front so the
+    rest runs unattended, and each is recorded in the .xlf / W3C-PROV file."""
+    cached = load_pipeline_config()
+
+    print("\n=== Model & operator selection (recorded in every .xlf) ===")
+    review_cli = choose_offline_review_model(cached)
+    redrive_cli = choose_redrive_model(cached)
+    operator = choose_operator(cached)
+
     print("\n=== Stage 1/3: OFFLINE REVIEW (scores every key, no cutoff) ===")
-    review_args: list[str] = []
+    review_args: list[str] = _flatten_cli(review_cli) + ["--operator", operator]
     locales = ask("Restrict to specific locales (comma-separated, blank = all)")
     if locales:
         review_args += ["--locales", locales]
     max_keys = ask("Max model evaluations per locale (blank = no limit; ~20 for a smoke test)")
     if max_keys:
         review_args += ["--max-keys", max_keys]
-    if ask_yes_no("Deterministic checks only (--no-llm, instant, no model)?", default=False):
-        review_args += ["--no-llm"]
 
     reuse = None
     reports = sorted(QA_DIR.glob("retranslation_keys_*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -564,18 +726,15 @@ def flow_full_offline_pipeline() -> None:
         print("No ranked report produced — stopping.")
         return
 
-    print("\n=== Stage 2/3: CHOOSE CUTOFF & TRANSLATE (Lara -> Microsoft; DeepL opt-in) ===")
+    print("\n=== Stage 2/3: CHOOSE CUTOFF & REDRIVE ===")
     show_report_summary(report_path)
     subprocess.run([sys.executable, str(MT_FALLBACK), "--status"])
 
     threshold = ask("\nScore threshold — keys scoring BELOW this get retranslated", "80")
-    mt_args = ["--report", str(report_path), "--score-threshold", threshold]
+    mt_args = ["--report", str(report_path), "--score-threshold", threshold,
+               "--operator", operator] + _flatten_cli(redrive_cli)
     if locales:
         mt_args += ["--locales", locales]
-    if ask_yes_no("Include Lara? (only 10,000 free chars/month — Microsoft alone handles 2M)", default=False):
-        mt_args += ["--use-lara"]
-    if ask_yes_no("Include DeepL? Its 500k allowance is ONE-TIME and never resets", default=False):
-        mt_args += ["--use-deepl"]
 
     print("\n--- Budget forecast (dry run, no API calls) ---")
     subprocess.run([sys.executable, str(MT_RETRANSLATOR)] + mt_args + ["--dry-run"])

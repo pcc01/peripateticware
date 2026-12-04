@@ -70,6 +70,9 @@ from pathlib import Path
 
 import requests
 
+sys.path.insert(0, str(Path(__file__).parent))
+from localization_provenance import Actor  # noqa: E402
+
 FRONTEND_DIR = Path(__file__).parent.parent
 QA_DIR = FRONTEND_DIR / "qa"
 
@@ -229,6 +232,8 @@ class UsageLedger:
         return int(self.state[engine]["limit"] * (1 - self.safety_margin))
 
     def remaining(self, engine: str) -> int:
+        if engine not in self.state:          # e.g. "llm" — no character budget applies
+            return sys.maxsize
         if self.state[engine].get("exhausted"):
             return 0
         return max(0, self.effective_budget(engine) - self.state[engine]["used"])
@@ -237,6 +242,8 @@ class UsageLedger:
         return chars <= self.remaining(engine)
 
     def record(self, engine: str, chars: int) -> None:
+        if engine not in self.state:
+            return
         self.state[engine]["used"] += chars
         self.save()
 
@@ -253,6 +260,8 @@ class UsageLedger:
             self.save()
 
     def mark_exhausted(self, engine: str) -> None:
+        if engine not in self.state:
+            return
         self.state[engine]["exhausted"] = True
         self.save()
 
@@ -283,6 +292,26 @@ def _make_lara_key(key_id: str, key_secret: str):
     except ImportError:
         from lara_sdk import Credentials
         return Credentials(access_key_id=key_id, access_key_secret=key_secret)
+
+
+# ─── Provenance actor for an engine ────────────────────────────────────────
+# The effective engine for a given key is only known after the fallback chain
+# runs (a free-tier budget can switch engines mid-run), so retranslate_mt.py
+# takes the per-key redrive Actor from each result's "engine_actor".
+
+_ENGINE_ACTOR_META = {
+    "lara":      ("LARA",      "lara-translate-api",            {"tier": "free", "monthly_char_limit": LARA_MONTHLY_CHAR_LIMIT}),
+    "deepl":     ("DEEPL",     "deepl-api-free",                {"tier": "free", "total_char_limit": DEEPL_TOTAL_CHAR_LIMIT}),
+    "microsoft": ("MICROSOFT", "azure-cognitive-translator-v3", {"tier": "F0",   "monthly_char_limit": MS_MONTHLY_CHAR_LIMIT}),
+}
+
+
+def engine_actor(engine_name: str, *, role: str = "redriver") -> Actor:
+    """Structured Actor for one NMT engine in the fallback chain."""
+    key = (engine_name or "").lower()
+    provider, model, params = _ENGINE_ACTOR_META.get(
+        key, (key.upper() or "MT", engine_name or "unknown", {}))
+    return Actor.ai(provider, model, role=role, parameters={"channel": "nmt", **params})
 
 
 # ─── Engine wrappers ────────────────────────────────────────────────────────
@@ -395,6 +424,47 @@ class MicrosoftEngine:
         resp = requests.post(url, headers=headers, json=[{"text": t} for t in texts], timeout=60)
         resp.raise_for_status()
         return [r["translations"][0]["text"] for r in resp.json()]
+
+
+class LLMEngine:
+    """A generative LLM (OLLAMA / CLAUDE / GEMINI / ...) as a redrive engine,
+    so a REDRIVE model can be chosen independently of the Stage-1 translation
+    model and independently of the free-tier NMT chain (parity with
+    content-provenance's separate "Retranslate with" picker). Wraps
+    translate_sync.UniversalOrchestrator; no character budget applies, so the
+    UsageLedger treats `name="llm"` as unlimited."""
+    name = "llm"
+
+    def __init__(self, provider: str, model: str | None = None):
+        self.provider = (provider or "").upper()
+        self.model = model
+        self.label = f"{self.provider}-{model}" if model else self.provider
+        self._engine = None
+        self.configured = True
+        try:
+            from translate_sync import UniversalOrchestrator
+            self._engine = UniversalOrchestrator(self.provider, "Dynamic Routing", "Dynamic Pacing")
+            if model:
+                self._engine.active_model = model
+            self.model = self._engine.active_model
+            self.label = self._engine.get_method_string()
+        except Exception as e:
+            print(f"WARNING: LLM redrive engine ({self.provider}) init failed: {e}")
+            self.configured = False
+
+    def supports(self, repo_locale: str) -> bool:
+        return True  # an LLM can target any locale name
+
+    def as_actor(self) -> Actor:
+        params = {"channel": "llm"}
+        if self._engine is not None:
+            params["temperature"] = getattr(self._engine, "temperature", None)
+            params["profile"] = getattr(self._engine, "content_type", None)
+        return Actor.ai(self.provider, self.model, role="redriver", parameters=params)
+
+    def translate_batch(self, texts: list[str], repo_locale: str) -> list[str]:
+        from translate_sync import _resolve_language_name
+        return self._engine.translate_batch(texts, _resolve_language_name(repo_locale), repo_locale)
 
 
 def _is_quota_error(exc: Exception) -> bool:
@@ -520,7 +590,9 @@ class FallbackTranslator:
                 excluded.add(eng.name)
                 continue
             self.ledger.record(eng.name, len(text))
-            return {"translation": translations[0], "engine": eng.label, "engine_name": eng.name}
+            _actor = eng.as_actor() if hasattr(eng, "as_actor") else engine_actor(eng.name)
+            return {"translation": translations[0], "engine": eng.label, "engine_name": eng.name,
+                    "engine_actor": _actor.to_dict()}
 
     def translate_all(self, items: list[dict]) -> tuple[list[dict | None], list[dict]]:
         """items: [{"text": str, "locale": str, ...}, ...] — processed in the
@@ -580,9 +652,11 @@ class FallbackTranslator:
 
                 # Success: spend is recorded ONLY for what was actually sent.
                 self.ledger.record(eng.name, batch_chars)
+                _eng_actor = (eng.as_actor() if hasattr(eng, "as_actor")
+                              else engine_actor(eng.name)).to_dict()
                 for k, translation in zip(batch_idx, translations):
                     results[k] = {"translation": translation, "engine": eng.label,
-                                  "engine_name": eng.name}
+                                  "engine_name": eng.name, "engine_actor": _eng_actor}
                 i = batch_idx[-1]  # outer loop's i += 1 moves past the batch
                 break
 
