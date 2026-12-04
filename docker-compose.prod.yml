@@ -221,3 +221,25 @@ services:
 
 volumes:
   prometheus_data:
+  # Prod-only override: postgres_data / media_files / uploads_dev hold real,
+  # hard-to-regenerate production data (see the 2026-09-28 incident: a
+  # `docker compose down -v` run to apply an unrelated env change deleted
+  # postgres_data outright, and the only reason the 2.5-day
+  # standards-extraction run was recoverable was a nightly pg_dump + restic
+  # backup that happened to predate it). Marking them `external: true` here
+  # -- and ONLY here, not in the base docker-compose.yml that CI and fresh
+  # dev setups use standalone -- makes Compose treat them as pre-existing
+  # infrastructure it does not own: `down -v` explicitly skips external
+  # volumes, so this mistake is now structurally impossible to repeat via
+  # that command in prod, regardless of who runs it or why. redis_data is
+  # pure cache/ephemeral state (JWT denylist, rate limits) and is
+  # intentionally left Compose-managed since losing it is harmless.
+  postgres_data:
+    external: true
+    name: peripateticware_postgres_data
+  media_files:
+    external: true
+    name: peripateticware_media_files
+  uploads_dev:
+    external: true
+    name: peripateticware_uploads_dev
