@@ -762,7 +762,54 @@ async def accept_invite(
     await db.flush()
     user_id = str(new_student.id)
 
-    # Age gate (COPPA compliance)
+    # Age gate. Originally COPPA-only (hardcoded under-13); as of 2026-10-12
+    # also jurisdiction-aware for the 13-15 band, since GDPR (and some other
+    # seeded jurisdictions, e.g. Argentina's Ley 25.326) set the
+    # parental-consent age ceiling at 16, not 13 -- a GDPR-org student aged
+    # 13-15 was previously activated immediately with no consent step at all
+    # (requires_parental_consent stayed at its False default, which also
+    # silently exempted them from the third-party-AI-sharing floor in
+    # routes/inference.py and the wayfinding age floor in
+    # services/wayfinding_consent.py, since both key off that same column).
+    # See CHILD_SAFE_SDK_COMPLIANCE_PLAN.md item 4 for the full writeup.
+    async def _gate_for_parental_consent(
+        *, user_id: str, parent_email, first_name: str, last_name: str, age_group_value: str,
+    ) -> None:
+        """Deactivate the new account pending parental consent, matching the
+        pre-existing under-13/COPPA behavior -- now reused for any age band a
+        jurisdiction's consent_rules says requires it."""
+        from services.signed_url import SignedURL
+        from core.encryption import encrypt as _encrypt_field
+        consent_token = SignedURL.generate(
+            purpose="parent_consent",
+            payload={"student_id": str(user_id)},
+        )
+        await db.execute(text("""
+            UPDATE users
+            SET requires_parental_consent = TRUE,
+                is_active = FALSE,
+                age_group = :age_group,
+                parent_email = :parent_email,
+                last_consent_request_at = now()
+            WHERE id = :uid
+        """), {
+            "uid": user_id,
+            "age_group": age_group_value,
+            "parent_email": _encrypt_field(str(parent_email)),
+        })
+        await db.flush()
+        try:
+            await send_parent_consent_email(
+                to=str(parent_email),
+                token=consent_token,
+                student_name=f"{first_name} {last_name}",
+            )
+        except Exception as _email_exc:
+            logger.warning(
+                "Parental consent email failed for student %s (parent: %s): %s",
+                user_id, parent_email, _email_exc,
+            )
+
     if body.date_of_birth:
         from datetime import date as _date
         try:
@@ -772,57 +819,59 @@ async def accept_invite(
             age = 999  # unparseable DOB → treat as adult
 
         if age < 13:
-            # COPPA: parent email is required for under-13 students
+            # COPPA: parent email is required for under-13 students everywhere,
+            # regardless of the org's jurisdiction (COPPA is a US federal floor
+            # but this app has users in orgs without any seeded jurisdiction too).
             if not body.parent_email:
                 raise HTTPException(
                     status_code=400,
                     detail="A parent or guardian email address is required for students under 13.",
                 )
-            # Single-use, HMAC-signed consent token (purpose="parent_consent",
-            # 72h TTL). The token embeds the student_id; the /privacy/consent
-            # endpoint validates + consumes it and derives the hash server-side.
-            # No secret is stored on the user row (consent_token column is left
-            # for legacy compatibility but no longer trusted for auth).
-            from services.signed_url import SignedURL
-            consent_token = SignedURL.generate(
-                purpose="parent_consent",
-                payload={"student_id": str(user_id)},
+            await _gate_for_parental_consent(
+                user_id=user_id, parent_email=body.parent_email,
+                first_name=body.first_name, last_name=body.last_name,
+                age_group_value="under_13",
             )
-            # Persist parent_email (2026-09-14) — previously discarded after
-            # this one send, leaving no stored address for a later
-            # student-triggered resend (routes/student.py::request_guardian_consent)
-            # if this initial link expires (72h TTL) or the parent misses it.
-            # Encrypted manually before this raw SQL write: `parent_email` is
-            # an EncryptedString column at the ORM layer (models/user.py),
-            # but a raw `text()` UPDATE bypasses that TypeDecorator entirely
-            # — without this, the address would land in the DB as plaintext.
-            from core.encryption import encrypt as _encrypt_field
-            await db.execute(text("""
-                UPDATE users
-                SET requires_parental_consent = TRUE,
-                    is_active = FALSE,
-                    age_group = 'under_13',
-                    parent_email = :parent_email,
-                    last_consent_request_at = now()
-                WHERE id = :uid
-            """), {"uid": user_id, "parent_email": _encrypt_field(str(body.parent_email))})
-            await db.flush()
-            student_name = f"{body.first_name} {body.last_name}"
-            try:
-                await send_parent_consent_email(
-                    to=str(body.parent_email),
-                    token=consent_token,
-                    student_name=student_name,
-                )
-            except Exception as _email_exc:
-                logger.warning(
-                    "Parental consent email failed for student %s (parent: %s): %s",
-                    user_id, body.parent_email, _email_exc,
-                )
         elif age < 16:
-            await db.execute(text(
-                "UPDATE users SET age_group = 'under_16' WHERE id = :uid"
-            ), {"uid": user_id})
+            # Jurisdiction-aware: only gate if the org's resolved jurisdiction
+            # actually sets a parental-consent age ceiling that reaches this
+            # age (e.g. gdpr_eu, aepd_ar both use 16) -- a COPPA-only US org's
+            # 14-year-old is NOT gated, matching existing behavior for that
+            # population. Reuses the same jurisdiction resolution
+            # identify_jurisdiction()/merge_jurisdictions() already use for
+            # the GPS/evidence consent gate, so this can never disagree with
+            # that enforcement path about which jurisdiction applies.
+            requires_consent_to_16 = False
+            try:
+                from services.privacy_engine import identify_jurisdiction, merge_jurisdictions
+                jurisdiction_ids = await identify_jurisdiction(student_id=user_id, school_id=None, db=db)
+                merged = await merge_jurisdictions(jurisdiction_ids, db)
+                requires_consent_to_16 = any(
+                    r.requires_parental_consent and "under_16" in r.age_groups
+                    for r in merged.consent_rules
+                )
+            except Exception as _jurisdiction_exc:
+                logger.warning(
+                    "accept_invite: jurisdiction lookup for under-16 consent gate "
+                    "failed for student %s, defaulting to not-gated: %s",
+                    user_id, _jurisdiction_exc,
+                )
+
+            if requires_consent_to_16:
+                if not body.parent_email:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="A parent or guardian email address is required for students under 16 in this school's jurisdiction.",
+                    )
+                await _gate_for_parental_consent(
+                    user_id=user_id, parent_email=body.parent_email,
+                    first_name=body.first_name, last_name=body.last_name,
+                    age_group_value="under_16",
+                )
+            else:
+                await db.execute(text(
+                    "UPDATE users SET age_group = 'under_16' WHERE id = :uid"
+                ), {"uid": user_id})
         elif age < 18:
             await db.execute(text(
                 "UPDATE users SET age_group = 'under_18' WHERE id = :uid"

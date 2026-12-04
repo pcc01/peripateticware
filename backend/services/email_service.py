@@ -256,6 +256,87 @@ async def send_classroom_invite_email(
     )
 
 
+def _access_phrase(role: str, child_count: int = 0) -> str:
+    """
+    What a trial/grace-period email says it's protecting access to — varies
+    by recipient so a homeschool parent with one kid doesn't get "student
+    accounts" (plural, classroom-flavored) read back at them. TEACHER orgs
+    always get the classroom phrasing; HOMESCHOOL orgs get singular/plural
+    child phrasing based on homeschool_children's actual count for that
+    parent (see tasks/trial_reminder.py::_org_admins).
+    """
+    if (role or "").upper() != "HOMESCHOOL":
+        return "your activities, reports, and student accounts"
+    return (
+        "your children's activities and progress reports"
+        if child_count > 1
+        else "your child's activities and progress reports"
+    )
+
+
+async def send_trial_reminder_email(
+    to: str,
+    org_name: str,
+    days_left: int,
+    manage_url: str,
+    role: str = "TEACHER",
+    child_count: int = 0,
+) -> bool:
+    """
+    Trial-ending reminder, sent only to org admins (TEACHER/HOMESCHOOL role),
+    never to STUDENT/PARENT — see tasks/trial_reminder.py. Replaces the
+    in-app TrialExpiryBanner the mobile app used to show on the teacher/
+    homeschool dashboard: that banner's "See plans" button was an in-app
+    external-purchase call-to-action, which runs afoul of App Store
+    Guideline 3.1.3 outside the US/EU entitlement regions. Email sits
+    outside the reviewed app surface entirely, so the same nudge is safe
+    everywhere (see Guideline 3.1.3 / 5.1.1(x) — developers may contact
+    users about non-IAP purchasing via contact info collected at signup).
+    """
+    day_label = "today" if days_left <= 0 else f"in {days_left} day{'' if days_left == 1 else 's'}"
+    access_phrase = _access_phrase(role, child_count)
+    html = _wrap(
+        "Your free trial is ending",
+        org_name,
+        f"""
+        <p>Your Peripateticware free trial for <strong>{org_name}</strong> ends {day_label}.</p>
+        <p>Subscribe to keep access to {access_phrase}.</p>
+        <a class="btn" href="{manage_url}">Manage Subscription</a>
+        """,
+    )
+    return await _send(to, f"Your Peripateticware trial ends {day_label}", html)
+
+
+async def send_grace_period_email(
+    to: str,
+    org_name: str,
+    grace_days_left: "int | None",
+    manage_url: str,
+    role: str = "TEACHER",
+    child_count: int = 0,
+) -> bool:
+    """
+    Sent once when an org's trial flips to grace_period (tasks/trial_expiry.py).
+    Same admin-only audience and rationale as send_trial_reminder_email above.
+    """
+    days_clause = (
+        f"You have <strong>{grace_days_left} day{'' if grace_days_left == 1 else 's'}</strong> of grace access left."
+        if grace_days_left else
+        "Your grace period has ended."
+    )
+    access_phrase = _access_phrase(role, child_count)
+    html = _wrap(
+        "Your free trial has ended",
+        org_name,
+        f"""
+        <p>Your Peripateticware free trial for <strong>{org_name}</strong> has ended. {days_clause}</p>
+        <p>Subscribe now to keep {access_phrase}.</p>
+        <a class="btn" href="{manage_url}">Subscribe</a>
+        """,
+    )
+    return await _send(to, "Your Peripateticware trial has ended", html)
+
+
 async def send_notification(to: str, subject: str, body_html: str) -> bool:
     """Generic notification email."""
     html = _wrap("Peripateticware", "Notification", f"<p>{body_html}</p>")
