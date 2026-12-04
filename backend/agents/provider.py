@@ -225,6 +225,15 @@ async def call_ollama(
                     "model": resolved_model,
                     "messages": api_messages,
                     "stream": False,
+                    # Agents want only the final structured output, never the reasoning
+                    # trace. On a thinking-capable model (e.g. gemma4) this field is
+                    # otherwise free to consume the entire num_predict budget on
+                    # chain-of-thought before producing (or instead of producing) the
+                    # actual answer -- confirmed: a 33-candidate classification prompt
+                    # came back as either an empty response or truncated/unterminated
+                    # JSON. Non-thinking models (mistral, qwen2.5-instruct, ...) ignore
+                    # this field harmlessly.
+                    "think": False,
                     "options": {
                         "temperature": temperature if temperature is not None else 0.2,  # agents prefer low variance
                         "num_predict": num_predict if num_predict is not None else 4096,

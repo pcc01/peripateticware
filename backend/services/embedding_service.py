@@ -253,7 +253,13 @@ class EmbeddingService:
                     "model": model,
                     "input": text,
                     "dimensions": settings.VECTOR_DIMENSION,
-                }
+                },
+                # Same reasoning as the batch call below: the client's default 30s is
+                # sized for an idle Ollama instance. When a concurrent generation call
+                # (e.g. a large agent model) has it busy, this request queues behind
+                # it rather than running in parallel, and 30s isn't enough to survive
+                # that queue wait even for a single short text.
+                timeout=90,
             )
 
             if response.status_code == 200:
