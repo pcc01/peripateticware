@@ -16,12 +16,14 @@ appId: com.peripateticware.app
 # never appears on Android.
 - tapOn:
     id: "email-input"
+- waitForAnimationToEnd
 - inputText: "wrong-user@nowhere.test"
 - tapOn:
     text: "Continue"
     optional: true
 - tapOn:
     id: "password-input"
+- waitForAnimationToEnd
 - inputText: "DefinitelyWrong1"
 - tapOn:
     text: "Continue"

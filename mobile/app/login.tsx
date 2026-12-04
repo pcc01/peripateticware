@@ -1,10 +1,10 @@
 // app/login.tsx
 // Student login screen — uses existing theme system
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, StyleSheet, KeyboardAvoidingView,
-  Platform, ActivityIndicator, TouchableOpacity, Alert,
+  Platform, ActivityIndicator, TouchableOpacity, Alert, ScrollView, Keyboard,
 } from 'react-native';
 // @expo/vector-icons is already a dependency but unused elsewhere in this
 // app — every other icon here is an emoji (see app/(tabs)/_layout.tsx's
@@ -30,6 +30,34 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+
+  // Android-only manual keyboard tracking. `windowSoftInputMode="adjustResize"`
+  // (AndroidManifest.xml) is correctly set, but with edgeToEdgeEnabled (app.json)
+  // the Activity window no longer physically shrinks when the IME appears on a
+  // plain (non-Modal) screen like this one -- confirmed on-device: a ScrollView
+  // here alone made no visible difference, because its parent never lost height
+  // in the first place, so there was nothing to scroll. RN's Modal gets its own
+  // native resize regardless of edge-to-edge (see CaptureSheet.tsx's matching
+  // comment), which is why that pattern doesn't need this. Padding the content
+  // by the real, live keyboard height is what actually frees up room to scroll.
+  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
+  const scrollViewRef = useRef<ScrollView>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const onShow = Keyboard.addListener('keyboardDidShow', (e) => {
+      setAndroidKeyboardHeight(e.endCoordinates.height);
+      // The extra paddingBottom this triggers (below) only takes effect on
+      // the ScrollView's next layout pass, so scrollToEnd needs a tick to
+      // land on the now-taller content -- calling it in the same tick
+      // scrolls to the OLD (pre-keyboard) content height.
+      requestAnimationFrame(() => scrollViewRef.current?.scrollToEnd({ animated: true }));
+    });
+    const onHide = Keyboard.addListener('keyboardDidHide', () => setAndroidKeyboardHeight(0));
+    return () => {
+      onShow.remove();
+      onHide.remove();
+    };
+  }, []);
 
   // "Forgot password?" used to be a dead-end Alert telling students to go
   // find their teacher — this replaces it with the same request-a-reset-
@@ -122,7 +150,26 @@ export default function LoginScreen() {
     <SafeAreaView testID="login-screen" style={[styles.root, { backgroundColor: theme.bg }]}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.inner}
+        style={styles.flex}
+      >
+      {/* A plain centered View here clips in half (not scrolls) once the
+          keyboard shrinks the visible area below the form's natural height
+          -- windowSoftInputMode="adjustResize" (AndroidManifest.xml) does
+          resize the window correctly, but centered content that overflows
+          a resized, non-scrolling container just overflows off both edges
+          equally, pushing the Sign In button out from under the keyboard
+          with no way to reach it. Confirmed live on a real Pixel 10a: typed
+          values were always correct (the apparent "dropped characters" in
+          an earlier read of this were just normal cursor-at-end horizontal
+          scroll on a long value in a single-line field, not data loss) --
+          the actual, reproducible failure was always this tap landing on
+          nothing. ScrollView fixes both the real on-device UX gap and lets
+          Maestro reach the button without a manual keyboard-dismiss step. */}
+      <ScrollView
+        ref={scrollViewRef}
+        contentContainerStyle={[styles.inner, { paddingBottom: 20 + androidKeyboardHeight }]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         <View style={styles.periWrap}>
           <PeriSpeech
@@ -163,6 +210,8 @@ export default function LoginScreen() {
                   placeholderTextColor={theme.textFaint}
                   secureTextEntry={!showPassword}
                   autoComplete="password"
+                  returnKeyType="done"
+                  onSubmitEditing={handleLogin}
                 />
                 <TouchableOpacity
                   testID="password-reveal-toggle"
@@ -264,6 +313,7 @@ export default function LoginScreen() {
             </Text>
           </TouchableOpacity>
         )}
+      </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -271,7 +321,8 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   root:       { flex: 1 },
-  inner:      { flex: 1, justifyContent: 'center', padding: 20, gap: 16 },
+  flex:       { flex: 1 },
+  inner:      { flexGrow: 1, justifyContent: 'center', padding: 20, gap: 16 },
   periWrap:   { alignItems: 'center', marginBottom: 8 },
   card:       { padding: 20, borderWidth: 1, gap: 10 },
   label:      { fontSize: 9, letterSpacing: 1.4, textTransform: 'uppercase', marginBottom: -4 },

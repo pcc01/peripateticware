@@ -2,7 +2,7 @@
 // only) any pending parent-link requests awaiting approval.
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, ActivityIndicator, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +17,8 @@ import OfflineTranscriptionSettings from '@/src/components/OfflineTranscriptionS
 import AsrDiagnosticsPanel from '@/src/components/AsrDiagnosticsPanel';
 import { fetchParentRequests, approveParentRequest, denyParentRequest, ParentLinkRequest } from '@/src/api/parentLinkRequests';
 import { requestPasswordReset } from '@/src/api/passwordReset';
+import { requestAccountDeletion } from '@/src/api/account';
+import { API_BASE } from '@/src/api/client';
 
 // Only ever rendered for STUDENT accounts (see the section's own guard
 // below) — a parent's link request needs the CHILD's consent, not the
@@ -98,6 +100,7 @@ export default function SettingsScreen() {
   const [switchingLocale, setSwitchingLocale] = useState(false);
   const [localeError, setLocaleError] = useState<string | null>(null);
   const [resettingPassword, setResettingPassword] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   // NOTE: THEMES used to be a module-level `const` built by calling t() once
   // at import time — that froze the theme labels/descriptions at whichever
@@ -183,6 +186,53 @@ export default function SettingsScreen() {
       { text: t('common.cancel', 'Cancel'), style: 'cancel' },
       { text: t('settings.signOut.title', 'Sign out'), style: 'destructive', onPress: logout },
     ]);
+  };
+
+  // Apple Guideline 5.1.1(v): an app that supports account creation must
+  // also offer account deletion from within the app. POST /dsr/deletion-request
+  // (backend/routes/dsr.py) deactivates + anonymises the account immediately
+  // server-side (GDPR Art. 17); this just has to call it and then clear the
+  // local session the same way sign-out does. Two-step confirm (not one tap)
+  // since this is irreversible from the user's side.
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      t('settings.deleteAccount.title', 'Delete account'),
+      t('settings.deleteAccount.warning', 'This permanently deletes your account and all of your data. This cannot be undone.'),
+      [
+        { text: t('common.cancel', 'Cancel'), style: 'cancel' },
+        {
+          text: t('settings.deleteAccount.title', 'Delete account'),
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert(
+              t('settings.deleteAccount.confirmTitle', 'Are you absolutely sure?'),
+              t('settings.deleteAccount.confirmBody', 'Type nothing needed — tapping Delete below deletes your account now.'),
+              [
+                { text: t('common.cancel', 'Cancel'), style: 'cancel' },
+                {
+                  text: t('settings.deleteAccount.confirmCta', 'Delete'),
+                  style: 'destructive',
+                  onPress: async () => {
+                    setDeletingAccount(true);
+                    try {
+                      await requestAccountDeletion();
+                      await logout();
+                    } catch (e) {
+                      Alert.alert(
+                        t('common.error', 'Something went wrong'),
+                        e instanceof Error ? e.message : t('settings.deleteAccount.error', 'Could not delete your account. Please try again.')
+                      );
+                    } finally {
+                      setDeletingAccount(false);
+                    }
+                  },
+                },
+              ]
+            );
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -297,6 +347,37 @@ export default function SettingsScreen() {
         >
           <Text style={[styles.logoutLabel, { fontFamily: theme.fontBody, color: theme.warn }]}>{t('settings.signOut.title', 'Sign out')}</Text>
         </TouchableOpacity>
+
+        {/* Privacy policy — links to the same legal page the web app serves
+            at /privacy (frontend/src/pages/PrivacyPage.tsx), not a separate
+            mobile-only copy. */}
+        <TouchableOpacity
+          testID="settings-privacy-policy"
+          onPress={() => Linking.openURL(`${API_BASE}/privacy`)}
+          style={[styles.privacyBtn, { borderColor: theme.border, borderRadius: theme.radiusSm }]}
+          accessibilityRole="link"
+          accessibilityLabel={t('settings.privacyPolicy', 'Privacy Policy')}
+        >
+          <Text style={[styles.privacyLabel, { fontFamily: theme.fontBody, color: theme.textMuted }]}>{t('settings.privacyPolicy', 'Privacy Policy')}</Text>
+        </TouchableOpacity>
+
+        {/* Delete account — Apple Guideline 5.1.1(v): account creation
+            requires an in-app deletion path. See handleDeleteAccount's own
+            comment for the server-side endpoint this calls. */}
+        <TouchableOpacity
+          testID="settings-delete-account"
+          onPress={handleDeleteAccount}
+          disabled={deletingAccount}
+          style={[styles.deleteAccountBtn, { borderColor: theme.warn, borderRadius: theme.radiusSm, opacity: deletingAccount ? 0.6 : 1 }]}
+          accessibilityRole="button"
+          accessibilityLabel={t('settings.deleteAccount.title', 'Delete account')}
+        >
+          {deletingAccount ? (
+            <ActivityIndicator color={theme.warn} />
+          ) : (
+            <Text style={[styles.deleteAccountLabel, { fontFamily: theme.fontBody, color: theme.warn }]}>{t('settings.deleteAccount.title', 'Delete account')}</Text>
+          )}
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );
@@ -316,6 +397,10 @@ const styles = StyleSheet.create({
   checkmark:    { fontSize: 16, fontWeight: '700' },
   logoutBtn:    { borderWidth: 1, padding: 14, alignItems: 'center' },
   logoutLabel:  { fontSize: 15, fontWeight: '600' },
+  privacyBtn:   { borderWidth: 1, padding: 12, alignItems: 'center' },
+  privacyLabel: { fontSize: 13, fontWeight: '500' },
+  deleteAccountBtn:   { borderWidth: 1, padding: 14, alignItems: 'center' },
+  deleteAccountLabel: { fontSize: 13, fontWeight: '500' },
   resetPasswordBtn:   { borderWidth: 1, padding: 12, alignItems: 'center' },
   resetPasswordLabel: { fontSize: 14, fontWeight: '600' },
   requestRow:     { flexDirection: 'row', alignItems: 'center', padding: 10, borderWidth: 1, gap: 10 },

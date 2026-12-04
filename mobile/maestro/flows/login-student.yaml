@@ -21,6 +21,14 @@ appId: com.peripateticware.app
     id: "login-screen"
 - tapOn:
     id: "email-input"
+# Keyboard-animation race: on a real device, inputText can fire before the
+# field has actually finished gaining focus/the keyboard has animated in,
+# silently dropping the first few typed characters (observed live on a
+# physical Pixel 10a — "qa.prod.student..." landed as "d.student...", the
+# leading "qa.pro" lost). waitForAnimationToEnd settles that race for both
+# platforms; this isn't iOS/QuickType-specific the way the Continue-tap
+# below is.
+- waitForAnimationToEnd
 - inputText: "${STUDENT_EMAIL}"
 # Belt-and-suspenders, not the primary fix — see onboarding-skip.yaml's own
 # comment: iOS's QuickType tip most likely already showed and got dismissed
@@ -36,10 +44,21 @@ appId: com.peripateticware.app
     optional: true
 - tapOn:
     id: "password-input"
+- waitForAnimationToEnd
 - inputText: "${STUDENT_PASSWORD}"
 - tapOn:
     text: "Continue"
     optional: true
 - tapOn: "Sign in"
-- assertVisible:
-    id: "discover-screen"
+# A bare assertVisible here only gets Maestro's default implicit wait, which
+# isn't always enough for the real login network round-trip + navigation
+# transition against prod (occasional slow response, cold connection, etc.)
+# -- this flow failed intermittently at exactly this assertion across
+# several otherwise-unrelated test runs, never at a fixed, reproducible
+# step, the signature of a race rather than an app bug. extendedWaitUntil
+# gives it real room without slowing down the common case (returns as soon
+# as the element appears).
+- extendedWaitUntil:
+    visible:
+      id: "discover-screen"
+    timeout: 20000
