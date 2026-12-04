@@ -42,7 +42,6 @@ import { useAuth } from '@/src/stores/AuthContext';
 import { fetchTeacherDashboard, TeacherDashboard } from '@/src/api/teacher';
 import { fetchPendingProposals } from '@/src/api/proposalReview';
 import { fetchTeacherConversations } from '@/src/api/teacherMessages';
-import TrialExpiryBanner from '@/src/components/TrialExpiryBanner';
 
 const STATUS_COLOR_KEY: Record<string, 'accent' | 'textMuted' | 'warn'> = {
   published: 'accent',
@@ -130,7 +129,12 @@ export default function TeacherDashboardScreen() {
           contentContainerStyle={{ padding: 16, gap: 16 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={theme.accent} />}
         >
-          <TrialExpiryBanner theme={theme} />
+          <Text style={[styles.activityCreationNote, { color: theme.textMuted, fontFamily: theme.fontBody }]}>
+            {t(
+              'teacherDashboard.activityCreationNote',
+              'Activities are created on the website — except scavenger hunts, which can also be created in the app.'
+            )}
+          </Text>
 
           <View style={styles.statsRow}>
             {[
@@ -209,6 +213,7 @@ const styles = StyleSheet.create({
   createBtnText:  { fontSize: 12, fontWeight: '700' },
   center:      { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
   emptyText:   { fontSize: 14, textAlign: 'center', lineHeight: 22 },
+  activityCreationNote: { fontSize: 12, lineHeight: 17 },
   statsRow:    { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   statCard:    { flexGrow: 1, flexBasis: '45%', alignItems: 'center', padding: 14, borderWidth: 1, gap: 4 },
   statEmoji:   { fontSize: 22 },

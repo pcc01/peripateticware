@@ -2906,6 +2906,26 @@ async def start_background_tasks(async_session, settings) -> None:
         except Exception as e:
             logger.warning(f"⊘ Beta expiry job not added: {e}")
 
+    # ── Free-trial reminder emails — daily at 03:10 UTC ───────────────────────
+    # Emails org admins (TEACHER/HOMESCHOOL only) at 7/3/1 days before their
+    # trial ends. See tasks/trial_reminder.py for why this replaced the old
+    # in-app banner.
+    if _scheduler is not None:
+        try:
+            from tasks.trial_reminder import trial_reminder_check
+
+            _scheduler.add_job(
+                trial_reminder_check,
+                "cron",
+                hour=3,
+                minute=10,
+                id="trial_reminder_check",
+                replace_existing=True,
+            )
+            logger.info("✅ Trial reminder job scheduled (daily at 03:10 UTC)")
+        except Exception as e:
+            logger.warning(f"⊘ Trial reminder job not added: {e}")
+
     # ── Free-trial expiry — daily at 03:15 UTC ────────────────────────────────
     # Moves license_status='trial' orgs past their 30-day window to
     # 'grace_period', which re-locks the paid homeschool features. See

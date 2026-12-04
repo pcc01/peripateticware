@@ -16,8 +16,12 @@ trial_expiry_check() finds orgs still on license_status='trial' whose
 trial_started_at is older than TRIAL_DAYS, and moves them to
 license_status='grace_period' with grace_period_started_at=NOW(). That:
   - re-locks the paid features (the helper only unlocks 'trial', not 'grace_period')
-  - makes GET /billing/status report grace_period=True + grace_days_left, which
-    turns TrialExpiryBanner red and keeps prompting for a subscription.
+  - makes GET /billing/status report grace_period=True + grace_days_left
+
+It also best-effort emails the org's admins (TEACHER/HOMESCHOOL role users —
+never STUDENT/PARENT: a subscription nag has no place reaching a child, and
+mobile has no in-app purchase/steering UI to show one anyway — see
+tasks/trial_reminder.py's header comment on why this moved to email).
 
 A paid subscription (Paddle subscription.created) sets license_status='active'
 and is unaffected by this job. Full downgrade after the grace period is a
@@ -34,7 +38,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -44,6 +48,38 @@ logger = logging.getLogger(__name__)
 TRIAL_DAYS = 30
 
 _SYSTEM_ACTOR_ID = "00000000-0000-0000-0000-000000000000"
+
+_ADMIN_ROLES = ("TEACHER", "HOMESCHOOL")
+
+
+async def _org_admins(db: AsyncSession, org_id: str) -> list[dict]:
+    """
+    Active org admins — never STUDENT/PARENT. ORM query (not raw text())
+    because User.email is EncryptedString: a raw SQL SELECT would return
+    ciphertext. Returns dicts with id/email/role so callers can branch
+    copy (see _access_phrase in services/email_service.py) and, for
+    HOMESCHOOL, look up child_count.
+    """
+    from models.user import User
+
+    rows = (await db.execute(
+        select(User.id, User.email, User.role).where(
+            User.org_id == org_id,
+            User.role.in_(_ADMIN_ROLES),
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
+        )
+    )).all()
+    return [{"id": r[0], "email": r[1], "role": r[2]} for r in rows if r[1]]
+
+
+async def _homeschool_child_count(db: AsyncSession, parent_id) -> int:
+    """How many children a homeschool parent has added — drives
+    singular/plural phrasing in the email (see _access_phrase)."""
+    row = (await db.execute(text("""
+        SELECT COUNT(*) FROM homeschool_children WHERE parent_id = :pid
+    """), {"pid": str(parent_id)})).first()
+    return row[0] if row else 0
 
 
 async def _expire_one(db: AsyncSession, org_id: str, org_name: str) -> None:
@@ -74,6 +110,25 @@ async def _expire_one(db: AsyncSession, org_id: str, org_name: str) -> None:
     except Exception as exc:
         await db.rollback()
         logger.warning(f"[trial_expiry] Failed to expire org {org_id}: {exc}")
+        return
+
+    # Best-effort admin email — failure here must not undo the DB change
+    # above, which already committed.
+    try:
+        from core.config import settings
+        from services.email_service import send_grace_period_email
+
+        manage_url = f"{settings.FRONTEND_URL}/billing/manage"
+        for admin in await _org_admins(db, org_id):
+            child_count = 0
+            if (admin["role"] or "").upper() == "HOMESCHOOL":
+                child_count = await _homeschool_child_count(db, admin["id"])
+            await send_grace_period_email(
+                admin["email"], org_name, grace_days_left=30, manage_url=manage_url,
+                role=admin["role"], child_count=child_count,
+            )
+    except Exception as exc:
+        logger.warning(f"[trial_expiry] Grace-period email failed for org {org_id} (non-fatal): {exc}")
 
 
 async def trial_expiry_check() -> None:
