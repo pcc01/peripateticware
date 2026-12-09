@@ -77,3 +77,13 @@ export async function openChapter(page: Page, title: string | RegExp) {
   const details = summary.locator('xpath=..');
   if (!(await details.evaluate(el => (el as HTMLDetailsElement).open))) await summary.click();
 }
+
+/**
+ * Open a collapsing chapter by its stable data-chapter-key (Chapter.tsx),
+ * not its translated title -- use this instead of openChapter() whenever
+ * the locale may not be English (same reasoning as START_CARD above).
+ */
+export async function openChapterByKey(page: Page, key: string) {
+  const details = activePane(page).locator(`details[data-chapter-key="${key}"]`);
+  if (!(await details.evaluate(el => (el as HTMLDetailsElement).open))) await details.locator('summary').click();
+}

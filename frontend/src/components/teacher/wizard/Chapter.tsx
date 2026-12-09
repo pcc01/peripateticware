@@ -13,15 +13,23 @@ interface ChapterProps {
   defaultOpen?: boolean;
   /** Keeps the chapter open regardless of the teacher's toggle (a field inside has an error). */
   forceOpen?: boolean;
+  /**
+   * Stable, untranslated identifier for E2E tests (same reasoning as
+   * StartPicker.tsx's data-start-key): `title` is translated text, so a
+   * test that switched locales first (ja-locale-regression in
+   * location-enrichment.spec.ts) can't find the chapter by title.
+   */
+  chapterKey?: string;
   children: React.ReactNode;
 }
 
 /** The existing collapsing "chapter" (native details) — kept inside every wizard pane. */
-export const Chapter: React.FC<ChapterProps> = ({ title, badge, defaultOpen = false, forceOpen = false, children }) => {
+export const Chapter: React.FC<ChapterProps> = ({ title, badge, defaultOpen = false, forceOpen = false, chapterKey, children }) => {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <details
       className={styles.chapter}
+      data-chapter-key={chapterKey}
       open={open || forceOpen}
       onToggle={e => setOpen((e.currentTarget as HTMLDetailsElement).open)}
     >

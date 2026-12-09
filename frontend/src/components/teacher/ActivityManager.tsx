@@ -896,13 +896,13 @@ const ActivityManager = () => {
               {t('components_teacher_activitywizard.place_ready', 'Background, features and nearby places are ready.')}
             </span>
           </span>
-          <button type="button" className={`${wizardStyles.btn} ${wizardStyles.btnGhost} ${wizardStyles.btnSm}`} onClick={() => setAboutOpen(true)}>
+          <button type="button" data-testid="about-place-button" className={`${wizardStyles.btn} ${wizardStyles.btnGhost} ${wizardStyles.btnSm}`} onClick={() => setAboutOpen(true)}>
             📖 {t('components_teacher_activitywizard.about_place', 'About this place')}
           </button>
         </div>
       )}
 
-      <Chapter title={t('components_teacher_activitywizard.coordinates', 'Coordinates')} badge={t('components_teacher_activitywizard.optional', 'Optional')} forceOpen={!!(errors.location_latitude || errors.location_longitude)}>
+      <Chapter chapterKey="coordinates" title={t('components_teacher_activitywizard.coordinates', 'Coordinates')} badge={t('components_teacher_activitywizard.optional', 'Optional')} forceOpen={!!(errors.location_latitude || errors.location_longitude)}>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="lat" className="block text-sm text-[var(--w-muted)] mb-1">{t('components_teacher_activitymanager.latitude', 'Latitude')}</label>
@@ -1319,7 +1319,7 @@ const ActivityManager = () => {
         {summaryRow('basics', t('components_teacher_activitywizard.grade_subject', 'Grade and subject'), `${gradeLabel(formData.grade_level)}, ${formData.subject}`)}
         {summaryRow('basics', t('landing:location_name', 'Location Name'), formData.location_name || t('components_teacher_activitywizard.not_set', 'Not set yet'),
           hasCoords && formData.location_name?.trim() ? (
-            <button type="button" className={`${wizardStyles.btn} ${wizardStyles.btnGhost} ${wizardStyles.btnSm}`} onClick={() => setAboutOpen(true)}>
+            <button type="button" data-testid="about-place-button" className={`${wizardStyles.btn} ${wizardStyles.btnGhost} ${wizardStyles.btnSm}`} onClick={() => setAboutOpen(true)}>
               📖 {t('components_teacher_activitywizard.about_place', 'About this place')}
             </button>
           ) : null)}

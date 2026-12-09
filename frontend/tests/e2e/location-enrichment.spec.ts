@@ -19,7 +19,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { startWizard, openChapter } from './helpers/activity-wizard';
+import { startWizard, openChapterByKey, activePane } from './helpers/activity-wizard';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -83,14 +83,18 @@ test.describe('Teacher — Location Enrichment (WikiLocationInfo panel)', () => 
     // plain <label htmlFor>, not an aria-label) live inside the collapsible
     // "Coordinates" chapter, closed by default -- open it first or fill()
     // times out on a hidden input.
-    await openChapter(page, /coordinates/i);
+    await openChapterByKey(page, 'coordinates');
     await page.locator('#lat').fill(String(LAT));
     await page.locator('#lng').fill(String(LNG));
 
     // Renamed from "Background Info About This Location" to "About this
     // place" (ActivityManager.tsx: the placeBar button that opens
     // AboutPlaceDialog, shown once both location name and coordinates are set).
-    await page.getByRole('button', { name: /about this place/i }).click();
+    // By data-testid, not translated text/role-name (same ja-locale-regression
+    // reasoning as openChapterByKey above) -- and scoped to the active pane
+    // because WizardShell keeps every pane's button in the DOM (inert, not
+    // unmounted), so an unscoped locator matches more than one.
+    await activePane(page).getByTestId('about-place-button').click();
   }
 
   test('renders synopsis, learn-about-this-place fields, and the nearby POI list from a successful /enrich response', async ({ page }) => {
